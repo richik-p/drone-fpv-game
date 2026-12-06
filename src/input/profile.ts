@@ -158,9 +158,9 @@ export class MappingWizard {
   private hold = 0;
   private sweepTime = 0;
   private candidate = -1;
-  private readonly assigned = new Map<Channel, AxisMap>();
+  /** Which axis each stick turned out to be, and which way is positive. Travel is worked out at the end. */
+  private readonly assigned = new Map<Channel, { index: number; positiveIsMax: boolean; rest: number }>();
   private arm: SwitchMap | null = null;
-  private throttleSprung = false;
 
   constructor(readonly deviceId: string) {}
 
@@ -231,17 +231,7 @@ export class MappingWizard {
         this.progress = Math.min(1, this.hold / 0.35);
         if (this.hold >= 0.35 && best >= 0) {
           const rest = this.rest[best] ?? 0;
-          const lo = this.min[best] ?? -1;
-          const hi = this.max[best] ?? 1;
-          const positiveIsMax = (axes[best] ?? 0) > rest;
-          const map: AxisMap = { index: best, hi: positiveIsMax ? hi : lo, lo: positiveIsMax ? lo : hi, center: rest };
-          if (ch === 'throttle') {
-            // Resting near the middle of its travel means a spring-centred stick.
-            const mid = (hi + lo) / 2;
-            this.throttleSprung = Math.abs(rest - mid) < 0.25 * Math.abs(hi - lo);
-            if (!this.throttleSprung) map.center = (hi + lo) / 2;
-          }
-          this.assigned.set(ch, map);
+          this.assigned.set(ch, { index: best, positiveIsMax: (axes[best] ?? 0) > rest, rest });
           const order: WizardStep[] = ['throttle', 'yaw', 'pitch', 'roll', 'arm'];
           this.next(order[order.indexOf(ch) + 1]!);
         }
@@ -285,20 +275,42 @@ export class MappingWizard {
     this.progress = 0;
   }
 
+  /**
+   * Travel of a stick that springs back to centre. Each side uses the
+   * excursion seen on that side, unless it is clearly shorter than the other
+   * (the pilot's sweep missed that corner): then the longer one is used for
+   * both, because radios and gamepads are close to symmetric about centre.
+   */
+  private centred(a: { index: number; positiveIsMax: boolean; rest: number }): AxisMap {
+    const up = (this.max[a.index] ?? 1) - a.rest;
+    const down = a.rest - (this.min[a.index] ?? -1);
+    const big = Math.max(up, down, 0.05);
+    const hi = a.rest + (up >= 0.85 * big ? up : big);
+    const lo = a.rest - (down >= 0.85 * big ? down : big);
+    return a.positiveIsMax ? { index: a.index, hi, lo, center: a.rest } : { index: a.index, hi: lo, lo: hi, center: a.rest };
+  }
+
   result(): InputProfile | null {
     const t = this.assigned.get('throttle');
     const y = this.assigned.get('yaw');
     const p = this.assigned.get('pitch');
     const r = this.assigned.get('roll');
     if (!t || !y || !p || !r) return null;
+    // A throttle that rests near the middle of its travel is a spring-centred stick (a gamepad).
+    const lo = this.min[t.index] ?? -1;
+    const hi = this.max[t.index] ?? 1;
+    const sprung = Math.abs(t.rest - (hi + lo) / 2) < 0.25 * Math.abs(hi - lo);
+    const throttle: AxisMap = sprung
+      ? this.centred(t)
+      : { index: t.index, hi: t.positiveIsMax ? hi : lo, lo: t.positiveIsMax ? lo : hi, center: (hi + lo) / 2 };
     return {
       deviceId: this.deviceId,
-      axes: { throttle: t, yaw: y, pitch: p, roll: r },
+      axes: { throttle, yaw: this.centred(y), pitch: this.centred(p), roll: this.centred(r) },
       arm: this.arm,
       reset: null,
-      throttleMode: this.throttleSprung ? 'centerUp' : 'full',
+      throttleMode: sprung ? 'centerUp' : 'full',
       // A sprung throttle means a gamepad, whose sticks do not return to exactly the same spot.
-      deadzone: this.throttleSprung ? 0.06 : 0,
+      deadzone: sprung ? 0.06 : 0,
     };
   }
 }

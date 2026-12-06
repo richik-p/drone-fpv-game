@@ -14,7 +14,7 @@ import { MotorAudio } from './audio/motors';
 import { loadSettings, safeStorage, saveSettings, type Settings } from './game/settings';
 import { InputManager, type InputFrame } from './input/manager';
 import { GameView, type FrameState, type ViewMode } from './render/view';
-import type { FlightMode } from './sim/controller';
+import type { FlightMode, Sticks } from './sim/controller';
 import { addSceneryColliders, buildScenery } from './sim/map';
 import { QUAD_PRESETS, type QuadParams } from './sim/params';
 import { Quad } from './sim/quad';
@@ -642,7 +642,7 @@ class Game {
   private fly(dt: number, inp: InputFrame): void {
     const quad = this.quad;
     const session = this.session;
-    const sticks = inp.sticks;
+    const sticks = this.debugSticks ?? inp.sticks;
     quad.fc.setInputRate(Math.max(20, Math.min(360, this.fps)));
 
     if (inp.reset && this.finishAt < 0) {
@@ -901,6 +901,26 @@ class Game {
   }
 
   // ------------------------------------------------------------------ hooks for automated checks
+
+  /** When set, these replace the pilot's sticks (used by the browser test that flies a lesson). */
+  debugSticks: Sticks | null = null;
+
+  debugArm(on: boolean): string | null {
+    if (!on) {
+      this.quad.disarm();
+      return null;
+    }
+    return this.quad.arm(this.debugSticks ?? this.input.frame.sticks);
+  }
+
+  get debugQuad(): { agl: number; vy: number; onGround: boolean; armed: boolean; x: number; z: number } {
+    const q = this.quad;
+    return { agl: q.agl, vy: q.vel.y, onGround: q.onGround, armed: q.armed, x: q.pos.x, z: q.pos.z };
+  }
+
+  get debugResult(): unknown {
+    return this.session ? this.session.result : null;
+  }
 
   /** Start a lesson or free flight directly (used by the browser smoke test). */
   debugStart(lessonId: string | null): void {

@@ -154,6 +154,30 @@ describe('mapping wizard', () => {
     expect(sticksFromProfile(p, [0, 1, 0, 0], sticks()).throttle).toBe(0);
   });
 
+  it('gives full travel both ways even if the sweep missed a corner', () => {
+    // The sweep reaches only -0.5 on roll; the roll step itself reaches +1.
+    const w = new MappingWizard('radio');
+    const rest = [0, 0, -1, 0];
+    run(w, 3.2, (t) => [Math.max(-0.5, Math.sin(t * 9)), Math.cos(t * 9), Math.sin(t * 7), Math.cos(t * 7)]);
+    run(w, 1.4, () => rest);
+    run(w, 0.6, () => [0, 0, 1, 0]);
+    run(w, 0.3, () => rest);
+    run(w, 0.6, () => [0, 0, -1, 1]);
+    run(w, 0.3, () => rest);
+    run(w, 0.6, () => [0, 1, -1, 0]);
+    run(w, 0.3, () => rest);
+    run(w, 0.6, () => [1, 0, -1, 0]);
+    run(w, 0.3, () => rest);
+    w.skip();
+    const p = w.result();
+    expect(p).not.toBeNull();
+    if (!p) return;
+    expect(sticksFromProfile(p, [-1, 0, -1, 0], sticks()).roll).toBeCloseTo(-1, 6);
+    expect(sticksFromProfile(p, [-0.5, 0, -1, 0], sticks()).roll).toBeCloseTo(-0.5, 6);
+    expect(sticksFromProfile(p, [1, 0, -1, 0], sticks()).roll).toBeCloseTo(1, 6);
+    expect(p.arm).toBeNull();
+  });
+
   it('gives no profile until every stick has been found', () => {
     const w = new MappingWizard('x');
     expect(w.result()).toBeNull();

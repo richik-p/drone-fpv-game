@@ -335,21 +335,21 @@ function rangeField(label: string, hint: string, min: number, max: number, step:
       on(v);
     },
   });
-  return h('div', { class: 'field' }, h('label', { for: id }, label), out, input, hint ? h('span', { class: 'hint' }, hint) : null);
+  return h('div', { class: 'field' }, h('label', { for: id }, label), out, input, hint ? h('span', { class: 'help' }, hint) : null);
 }
 
 function selectField(label: string, hint: string, options: [string, string][], value: string, on: (v: string) => void): HTMLElement {
   const id = `f-${label.replace(/\W+/g, '-').toLowerCase()}`;
   const sel = h('select', { id, onchange: () => on(sel.value) }, ...options.map(([v, text]) => h('option', { value: v, selected: v === value }, text)));
   sel.value = value;
-  return h('div', { class: 'field' }, h('label', { for: id }, label), sel, hint ? h('span', { class: 'hint' }, hint) : null);
+  return h('div', { class: 'field' }, h('label', { for: id }, label), sel, hint ? h('span', { class: 'help' }, hint) : null);
 }
 
 function checkField(label: string, hint: string, checked: boolean, on: (v: boolean) => void): HTMLElement {
   const id = `f-${label.replace(/\W+/g, '-').toLowerCase()}`;
   const box = h('input', { type: 'checkbox', id, checked, onchange: () => on(box.checked) });
   box.checked = checked;
-  return h('div', { class: 'field' }, h('label', { for: id }, label), box, hint ? h('span', { class: 'hint' }, hint) : null);
+  return h('div', { class: 'field' }, h('label', { for: id }, label), box, hint ? h('span', { class: 'help' }, hint) : null);
 }
 
 function cloneRates(r: RatesProfile): RatesProfile {
@@ -378,7 +378,7 @@ function ratesEditor(settings: Settings, changed: () => void): HTMLElement {
       h('span', { class: 'hd' }, actual ? 'Max deg/s' : 'Super rate'),
       h('span', { class: 'hd' }, 'Expo'),
     );
-    const summary = h('span', { class: 'hint' });
+    const summary = h('span', { class: 'help' });
     const refresh = (): void => {
       summary.textContent = `Full stick gives roll ${Math.round(maxRate(r.roll, r.type))}, pitch ${Math.round(maxRate(r.pitch, r.type))}, yaw ${Math.round(maxRate(r.yaw, r.type))} degrees per second.`;
     };
@@ -706,6 +706,7 @@ export class SetupScreen {
   private readonly body: HTMLElement;
   private readonly axesBox: HTMLElement;
   private axisRows: { mark: HTMLElement; value: HTMLElement }[] = [];
+  private axesShown = -1;
   private wizard: MappingWizard | null = null;
   private pending: InputProfile | null = null;
   private mode: 'idle' | 'wizard' | 'check' = 'idle';
@@ -858,7 +859,7 @@ export class SetupScreen {
     if (!p) return;
     this.dotL = h('i');
     this.dotR = h('i');
-    this.armLamp = h('span', { class: 'medal' }, 'Arm off');
+    this.armLamp = h('span', { class: 'medal', style: 'align-self:flex-start' }, 'Arm off');
     const prompt = WIZARD_PROMPTS.done;
     this.body.append(
       h('h2', { style: 'font-size:22px' }, prompt.title),
@@ -898,10 +899,11 @@ export class SetupScreen {
     const buttons = this.input.rawButtons;
 
     // Raw axis bars
-    if (this.axisRows.length !== axes.length) {
+    if (this.axesShown !== axes.length) {
+      this.axesShown = axes.length;
       clear(this.axesBox);
       this.axisRows = [];
-      if (axes.length === 0) this.axesBox.append(h('span', null, 'No axes yet'));
+      if (axes.length === 0) this.axesBox.append(h('span', null, 'Nothing yet'));
       for (let i = 0; i < axes.length; i++) {
         const mark = h('i');
         const value = h('span', { class: 'num' }, '0.00');
