@@ -8,6 +8,8 @@ in over USB, and you pass lessons by flying well, not by logging hours.
 No install for players, no account, no downloads at run time: every texture,
 tree and sound is generated in the page.
 
+![The meadow beside the flying field, seen through the FPV camera](docs/meadow.png)
+
 ## Run it
 
 Built and tested with Node 22.
