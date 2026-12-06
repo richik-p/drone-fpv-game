@@ -1,0 +1,271 @@
+/**
+ * Owns the three.js scene and draws one frame from simulation state.
+ * Nothing here advances the simulation.
+ */
+
+import * as THREE from 'three';
+import type { QuadParams } from '../sim/params';
+import type { Scenery } from '../sim/map';
+import type { WindConfig, World } from '../sim/world';
+import type { ResolvedLayout } from '../training/types';
+import { CourseView, type CourseState } from './course';
+import { Environment, SKY_PRESETS } from './environment';
+import { lensModel, PostChain, projectThroughLens, type LensModel } from './post';
+import { QuadModel } from './quadModel';
+import { Structures, Trees, Windsock } from './scenery';
+import { Terrain } from './terrain';
+
+export type ViewMode = 'fpv' | 'chase' | 'los';
+export type QualityName = 'low' | 'medium' | 'high';
+
+interface Quality {
+  maxPixelRatio: number;
+  shadowMap: number;
+  shadowRange: number;
+  bloom: boolean;
+  samples: number;
+  /** Extra internal resolution allowed for the lens remap. */
+  supersample: number;
+  treeLod: number;
+  chromatic: number;
+}
+
+const QUALITY: Record<QualityName, Quality> = {
+  low: { maxPixelRatio: 1, shadowMap: 1024, shadowRange: 45, bloom: false, samples: 0, supersample: 1, treeLod: 150, chromatic: 0 },
+  medium: { maxPixelRatio: 1.25, shadowMap: 2048, shadowRange: 70, bloom: true, samples: 2, supersample: 1.25, treeLod: 280, chromatic: 0.0035 },
+  high: { maxPixelRatio: 2, shadowMap: 4096, shadowRange: 95, bloom: true, samples: 4, supersample: 1.5, treeLod: 440, chromatic: 0.0045 },
+};
+
+export interface CameraSettings {
+  /** FPV camera uptilt (deg). */
+  tilt: number;
+  /** Horizontal field of view of the FPV image (deg). */
+  fov: number;
+  /** 0 = flat (rectilinear) image, 1 = strong fisheye. */
+  fisheye: number;
+}
+
+export interface FrameState {
+  pos: THREE.Vector3;
+  quat: THREE.Quaternion;
+  propAngle: ArrayLike<number>;
+  motorOmega: ArrayLike<number>;
+  armed: boolean;
+  /** Seconds since start, for animation. */
+  time: number;
+  dt: number;
+  /** Video link degradation 0..1 (FPV only). */
+  linkNoise: number;
+  /** 1 = normal, 0 = black (fades between screens). */
+  fade: number;
+  course: CourseState | null;
+  wind: WindConfig;
+  ghost: { pos: THREE.Vector3; quat: THREE.Quaternion } | null;
+}
+
+const tmpV = new THREE.Vector3();
+const tmpQ = new THREE.Quaternion();
+const tmpE = new THREE.Euler();
+const X_AXIS = new THREE.Vector3(1, 0, 0);
+const NO_COURSE: CourseState = { activeGate: -1, nextGate: -1, activeZone: -1, activePad: -1, inZone: false };
+
+export class GameView {
+  readonly renderer: THREE.WebGLRenderer;
+  readonly scene = new THREE.Scene();
+  readonly env: Environment;
+  mode: ViewMode = 'fpv';
+
+  private readonly terrain: Terrain;
+  private readonly trees: Trees;
+  private readonly windsock: Windsock;
+  private readonly course = new CourseView();
+  private quad: QuadModel;
+  private ghost: QuadModel;
+  private readonly camera = new THREE.PerspectiveCamera(90, 16 / 9, 0.04, 14000);
+  private readonly post: PostChain;
+  private lens: LensModel = lensModel(120, 0.6, 16 / 9);
+  private settings: CameraSettings = { tilt: 25, fov: 120, fisheye: 0.6 };
+  private quality: Quality = QUALITY.high;
+  private width = 1280;
+  private height = 720;
+  private readonly chasePos = new THREE.Vector3();
+  private chaseReady = false;
+  private readonly pilot = new THREE.Vector3(0, 1.7, 6);
+
+  constructor(canvas: HTMLCanvasElement, world: World, scenery: Scenery, params: QuadParams, quality: QualityName) {
+    this.renderer = new THREE.WebGLRenderer({ canvas, antialias: false, powerPreference: 'high-performance', stencil: false });
+    this.renderer.outputColorSpace = THREE.SRGBColorSpace;
+    this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    this.renderer.shadowMap.enabled = true;
+    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+
+    this.env = new Environment(this.renderer, this.scene);
+    // Keep the sky box inside the far plane.
+    this.env.sky.scale.setScalar(15000);
+
+    this.terrain = new Terrain(world);
+    this.scene.add(this.terrain.group);
+    this.trees = new Trees(scenery.trees, world.size);
+    this.scene.add(this.trees.group);
+    this.scene.add(new Structures(scenery).group);
+    this.windsock = new Windsock(scenery.windsock);
+    this.scene.add(this.windsock.group);
+    this.scene.add(this.course.group);
+
+    this.quad = new QuadModel(params);
+    this.scene.add(this.quad.group);
+    this.ghost = new QuadModel(params, { ghost: true });
+    this.ghost.group.visible = false;
+    this.scene.add(this.ghost.group);
+
+    this.scene.add(this.camera);
+    this.post = new PostChain(this.renderer, this.scene, this.camera, { bloom: true, samples: 4 });
+    this.setQuality(quality);
+    this.env.apply(SKY_PRESETS.afternoon!);
+  }
+
+  setQuality(name: QualityName): void {
+    this.quality = QUALITY[name];
+    this.env.setShadowQuality(this.quality.shadowMap, this.quality.shadowRange);
+    this.trees.setLodDistance(this.quality.treeLod);
+    this.post.setOptions({ bloom: this.quality.bloom, samples: this.quality.samples });
+    this.resize(this.width, this.height);
+  }
+
+  setSky(name: string): void {
+    const preset = SKY_PRESETS[name];
+    if (preset) this.env.apply(preset);
+  }
+
+  setCameraSettings(s: CameraSettings): void {
+    this.settings = { ...s };
+    this.updateLens();
+  }
+
+  setMode(mode: ViewMode): void {
+    this.mode = mode;
+    this.chaseReady = false;
+    this.updateLens();
+  }
+
+  /** Swap the airframe model (5-inch or whoop). */
+  setQuad(params: QuadParams): void {
+    this.scene.remove(this.quad.group, this.ghost.group);
+    this.quad = new QuadModel(params);
+    this.ghost = new QuadModel(params, { ghost: true });
+    this.ghost.group.visible = false;
+    this.scene.add(this.quad.group, this.ghost.group);
+  }
+
+  setLayout(layout: ResolvedLayout | null, guides: boolean): void {
+    this.course.build(layout, guides);
+    if (layout) {
+      // The pilot stands a few steps behind the launch pad, facing it.
+      const h = layout.spawn.heading;
+      this.pilot.set(layout.spawn.x + Math.sin(h) * 6, layout.spawn.y + 1.65, layout.spawn.z + Math.cos(h) * 6);
+    }
+  }
+
+  setPilotPosition(x: number, y: number, z: number): void {
+    this.pilot.set(x, y, z);
+  }
+
+  resize(width: number, height: number): void {
+    this.width = Math.max(1, width);
+    this.height = Math.max(1, height);
+    const pr = Math.min(window.devicePixelRatio || 1, this.quality.maxPixelRatio);
+    this.renderer.setPixelRatio(pr);
+    this.renderer.setSize(this.width, this.height, false);
+    this.updateLens();
+  }
+
+  private updateLens(): void {
+    const aspect = this.width / this.height;
+    if (this.mode === 'fpv') {
+      this.lens = lensModel(this.settings.fov, this.settings.fisheye, aspect);
+    } else {
+      const vfov = this.mode === 'chase' ? 62 : 36;
+      const fovH = (2 * Math.atan(Math.tan((vfov * Math.PI) / 360) * aspect) * 180) / Math.PI;
+      this.lens = lensModel(fovH, 0, aspect);
+    }
+    this.camera.aspect = aspect;
+    this.camera.fov = this.lens.renderVFov;
+    this.camera.updateProjectionMatrix();
+    const pr = Math.min(window.devicePixelRatio || 1, this.quality.maxPixelRatio);
+    const scale = Math.min(this.quality.supersample, Math.max(1, this.lens.centreMagnification));
+    this.post.setSize(this.width, this.height, pr, scale);
+  }
+
+  render(f: FrameState): void {
+    this.quad.group.position.copy(f.pos);
+    this.quad.group.quaternion.copy(f.quat);
+    this.quad.update(f.propAngle, f.motorOmega, f.armed, f.time);
+    this.quad.setFirstPerson(this.mode === 'fpv');
+    this.quad.group.updateMatrixWorld(true);
+
+    if (f.ghost) {
+      this.ghost.group.visible = true;
+      this.ghost.group.position.copy(f.ghost.pos);
+      this.ghost.group.quaternion.copy(f.ghost.quat);
+      this.ghost.update(GHOST_PROPS, GHOST_OMEGA, true, f.time);
+    } else {
+      this.ghost.group.visible = false;
+    }
+
+    const cam = this.camera;
+    if (this.mode === 'fpv') {
+      this.quad.cameraMount.getWorldPosition(cam.position);
+      tmpQ.setFromAxisAngle(X_AXIS, (this.settings.tilt * Math.PI) / 180);
+      cam.quaternion.copy(f.quat).multiply(tmpQ);
+    } else if (this.mode === 'chase') {
+      // Follow behind along the quad's heading only, so rolls do not spin the world.
+      tmpE.setFromQuaternion(f.quat, 'YXZ');
+      const yaw = tmpE.y;
+      tmpV.set(Math.sin(yaw) * 2.6, 0.85, Math.cos(yaw) * 2.6).add(f.pos);
+      if (!this.chaseReady) {
+        this.chasePos.copy(tmpV);
+        this.chaseReady = true;
+      } else {
+        this.chasePos.lerp(tmpV, 1 - Math.exp(-f.dt * 7));
+      }
+      cam.position.copy(this.chasePos);
+      cam.lookAt(tmpV.copy(f.pos).setY(f.pos.y + 0.15));
+    } else {
+      cam.position.copy(this.pilot);
+      cam.lookAt(f.pos);
+    }
+    cam.updateMatrixWorld(true);
+
+    this.env.follow(f.pos, f.time);
+    this.terrain.update(f.time);
+    this.trees.update(cam.position);
+    this.windsock.update(f.wind, f.time);
+    this.course.update(f.course ?? NO_COURSE, f.time);
+
+    const fpv = this.mode === 'fpv';
+    this.post.setLens(this.lens, {
+      chromatic: fpv ? this.quality.chromatic : 0,
+      vignette: fpv ? 0.42 : 0.12,
+      grain: fpv ? 0.55 : 0.15,
+      noise: fpv ? f.linkNoise : 0,
+      fade: f.fade,
+      time: f.time,
+    });
+    this.post.render(f.dt);
+  }
+
+  /**
+   * Screen position of a world point in CSS pixels, through the current lens.
+   * `visible` is false when the point is behind the camera or outside the lens.
+   */
+  project(x: number, y: number, z: number, out: { x: number; y: number; visible: boolean }): void {
+    tmpV.set(x, y, z).applyMatrix4(this.camera.matrixWorldInverse);
+    const ok = projectThroughLens(this.lens, tmpV.x, tmpV.y, tmpV.z, out);
+    out.visible = ok;
+    out.x = (out.x * 0.5 + 0.5) * this.width;
+    out.y = (-out.y * 0.5 + 0.5) * this.height;
+  }
+}
+
+const GHOST_PROPS = [0, 0.7, 1.4, 2.1];
+const GHOST_OMEGA = [1500, 1500, 1500, 1500];

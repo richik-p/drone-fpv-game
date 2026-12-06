@@ -1,0 +1,960 @@
+/**
+ * Menu screens. Each function builds a DOM tree and wires it to callbacks;
+ * none of them touch the simulation.
+ */
+
+import type { FlightMode, Sticks } from '../sim/controller';
+import type { Settings } from '../game/settings';
+import type { InputManager, InputSource } from '../input/manager';
+import { MappingWizard, sticksFromProfile, WIZARD_PROMPTS, type InputProfile } from '../input/profile';
+import { SKY_PRESETS } from '../render/environment';
+import { QUAD_PRESETS } from '../sim/params';
+import { BEGINNER_RATES, DEFAULT_RATES, maxRate, type RatesProfile } from '../sim/rates';
+import { importBetaflightRates } from '../sim/ratesImport';
+import { LESSONS, lessonsInStage, METRIC_INFO, STAGES, type ProgressStore } from '../training';
+import type { LessonDef, LessonProgress, LessonResult, Medal } from '../training/types';
+import { clear, h, lapClock, type Child } from './dom';
+
+// ------------------------------------------------------------------ shared bits
+
+export interface ControllerStatus {
+  name: string | null;
+  needsSetup: boolean;
+  blocked: boolean;
+  source: InputSource;
+}
+
+/** "OpenTX RM TX16S Joystick (Vendor: 1209 Product: 4f54)" -> "OpenTX RM TX16S Joystick" */
+export function deviceLabel(id: string): string {
+  const s = id.replace(/\s*\((?:STANDARD GAMEPAD\s*)?Vendor:.*?\)\s*$/i, '').replace(/^[0-9a-f]{4}-[0-9a-f]{4}-/i, '').trim();
+  return s.length > 0 ? s : 'Controller';
+}
+
+function medalChip(m: Medal, big = false, none = 'No medal'): HTMLElement {
+  return h('span', { class: `medal ${m === 'none' ? '' : m}${big ? ' big' : ''}` }, m === 'none' ? none : m);
+}
+
+function btn(label: Child, onClick: () => void, opts: { primary?: boolean; quiet?: boolean; small?: string; disabled?: boolean } = {}): HTMLButtonElement {
+  return h(
+    'button',
+    { class: `btn${opts.primary ? ' primary' : ''}${opts.quiet ? ' quiet' : ''}`, type: 'button', onclick: onClick, disabled: opts.disabled === true },
+    h('span', null, label),
+    opts.small ? h('small', null, opts.small) : null,
+  );
+}
+
+function controllerStatus(c: ControllerStatus): HTMLElement {
+  if (c.blocked) {
+    return h(
+      'div',
+      { class: 'status warn' },
+      h('b', null, 'Controllers are blocked here. '),
+      'This page is not allowed to read a radio or gamepad while it is embedded in another page. Open the game in its own browser tab. The keyboard works, but it is only good for a look around.',
+    );
+  }
+  if (c.name === null) {
+    return h(
+      'div',
+      { class: 'status warn' },
+      h('b', null, 'No controller found. '),
+      'Plug in your radio by USB (choose joystick mode on the radio) or a gamepad, then move a stick or press a button so the browser can see it. The keyboard works, but you cannot learn to fly on it.',
+    );
+  }
+  if (c.needsSetup) {
+    return h('div', { class: 'status warn' }, h('b', null, deviceLabel(c.name)), ' is connected but not set up yet. Run Controller setup first.');
+  }
+  return h(
+    'div',
+    { class: 'status ok' },
+    h('b', null, deviceLabel(c.name)),
+    c.source === 'radio' ? ' is ready. Full-travel throttle, no deadzone.' : ' is ready. Throttle is centre-up because the stick springs back.',
+  );
+}
+
+// ------------------------------------------------------------------ main menu
+
+export interface MenuActions {
+  lesson(l: LessonDef): void;
+  freeFlight(): void;
+  setup(): void;
+  settings(): void;
+  checklist(): void;
+  fullscreen(): void;
+}
+
+export function menuScreen(progress: ProgressStore, controller: ControllerStatus, next: LessonDef | null, a: MenuActions): HTMLElement {
+  const passed = LESSONS.filter((l) => progress.get(l.id).bestMedal !== 'none').length;
+  const dock = h(
+    'div',
+    { class: 'dock' },
+    h(
+      'div',
+      { class: 'brand' },
+      h('span', { class: 'label' }, 'FPV flight school'),
+      h('h1', null, 'Stick', h('span', null, 'time')),
+      h('p', null, 'Learn to fly a real FPV quad in acro: Betaflight rates, a 1 kHz flight model, and lessons you pass by flying well, not by logging hours.'),
+    ),
+    controllerStatus(controller),
+    h(
+      'nav',
+      { class: 'nav' },
+      next
+        ? btn(passed === 0 ? `Start: ${next.title}` : `Continue: ${next.title}`, () => a.lesson(next), {
+            primary: true,
+            small: `${passed} / ${LESSONS.length} passed`,
+          })
+        : btn('Flight school complete', () => a.freeFlight(), { primary: true, small: `${passed} / ${LESSONS.length}` }),
+      btn('Free flight', a.freeFlight, { small: 'no task' }),
+      btn('Controller setup', a.setup, { small: controller.needsSetup ? 'needed' : '' }),
+      btn('Settings', a.settings, { small: 'rates, camera, graphics' }),
+      btn('Before your first real pack', a.checklist, { small: 'checklist' }),
+      btn('Full screen', a.fullscreen, { quiet: true, small: 'F' }),
+    ),
+    h('p', { class: 'label' }, 'Progress is kept in this browser only. No account.'),
+  );
+
+  const school = h('div', { class: 'school' });
+  STAGES.forEach((stage, i) => {
+    const sp = progress.stageProgress(i);
+    const box = h(
+      'section',
+      { class: 'stage' },
+      h(
+        'header',
+        null,
+        h('span', { class: 'idx' }, String(i + 1).padStart(2, '0')),
+        h('h3', null, stage.title),
+        h('span', { class: 'outcome' }, stage.outcome),
+        h('span', { class: 'count' }, `${sp.done} / ${sp.total}`),
+      ),
+    );
+    for (const l of lessonsInStage(i)) {
+      const p = progress.get(l.id);
+      const open = progress.isUnlocked(l);
+      box.append(
+        h(
+          'button',
+          { class: 'lesson', type: 'button', disabled: !open, onclick: () => a.lesson(l), title: open ? '' : `Earn ${l.unlock} on the lesson before this one to open it` },
+          medalChip(p.bestMedal, false, p.attempts > 0 ? 'Tried' : open ? 'New' : 'Locked'),
+          h('span', null, h('span', { class: 't' }, l.title), h('br'), h('span', { class: 's' }, l.summary)),
+          h('span', { class: 'go' }, open ? 'Briefing' : `Needs ${l.unlock}`),
+        ),
+      );
+    }
+    school.append(box);
+  });
+
+  return h('div', { class: 'screen' }, dock, school);
+}
+
+// ------------------------------------------------------------------ briefing
+
+function setupFacts(l: LessonDef): string[] {
+  const s = l.setup;
+  const out: string[] = [];
+  const quad = QUAD_PRESETS[s.quad ?? 'freestyle5'];
+  if (quad) out.push(quad.name);
+  out.push(s.mode && s.mode !== 'acro' ? `${s.mode} mode` : 'Acro mode');
+  out.push((s.acroTrainerLimit ?? 0) > 0 ? `Tilt limit ${s.acroTrainerLimit} degrees` : 'No tilt limit');
+  out.push(s.rates ? 'Gentle rates' : 'Your own rates');
+  out.push(s.batteryDrain === false ? 'Battery does not run down' : (s.batteryUsed ?? 0) > 0 ? `Pack starts ${Math.round((s.batteryUsed ?? 0) * 100)}% used` : 'Full pack that runs down');
+  if (s.wind && s.wind.speed > 0) out.push(`Wind ${Math.round(s.wind.speed * 3.6)} km/h${s.wind.gust > 0 ? ', gusty' : ''}`);
+  if ((s.linkNoise ?? 0) > 0) out.push('Poor video link');
+  out.push(l.crashPolicy === 'respawn' ? 'A crash is counted and you are put back' : 'A crash ends the run');
+  out.push(`Time limit ${Math.round(l.timeLimit)} s`);
+  return out;
+}
+
+export function briefingScreen(l: LessonDef, p: LessonProgress, controller: ControllerStatus, a: { fly(): void; back(): void; setup(): void }): HTMLElement {
+  const stage = STAGES[l.stage];
+  const rows = l.metrics.map((m) => {
+    const info = METRIC_INFO[m.id];
+    return h(
+      'tr',
+      null,
+      h('td', null, info.label, h('span', { class: 'label' }, info.better === 'lower' ? '  lower is better' : '  higher is better')),
+      h('td', { class: 'num' }, info.format(m.thresholds.bronze)),
+      h('td', { class: 'num' }, info.format(m.thresholds.silver)),
+      h('td', { class: 'num' }, info.format(m.thresholds.gold)),
+    );
+  });
+  const blocked = controller.name !== null && controller.needsSetup;
+  return h(
+    'div',
+    { class: 'screen centered' },
+    h(
+      'div',
+      { class: 'card' },
+      h('header', null, h('span', { class: 'label' }, `Stage ${l.stage + 1}  ${stage ? stage.title : ''}`), h('h2', null, l.title), h('p', null, l.summary)),
+      h('h3', null, 'What to do'),
+      h('ol', null, ...l.briefing.map((b) => h('li', null, b))),
+      h('div', { class: 'note' }, h('b', null, 'On a real quad: '), l.realWorld),
+      h('h3', null, 'How it is scored'),
+      h(
+        'div',
+        { class: 'table-wrap' },
+        h(
+          'table',
+          { class: 'metrics' },
+          h('thead', null, h('tr', null, h('th', null, 'Measured'), h('th', { class: 'num' }, 'Bronze'), h('th', { class: 'num' }, 'Silver'), h('th', { class: 'num' }, 'Gold'))),
+          h('tbody', null, ...rows),
+        ),
+      ),
+      h('p', { class: 'note plain' }, 'Your medal is the lowest one across these measures. ', setupFacts(l).join('. '), '.'),
+      p.attempts > 0
+        ? h('p', { class: 'label' }, `Best so far: ${p.bestMedal === 'none' ? 'no medal' : p.bestMedal}, score ${Math.round(p.bestScore)}, ${p.attempts} ${p.attempts === 1 ? 'attempt' : 'attempts'}`)
+        : null,
+      blocked ? controllerStatus(controller) : null,
+      h(
+        'div',
+        { class: 'actions' },
+        btn('Fly', a.fly, { primary: true, small: 'Enter' }),
+        blocked ? btn('Controller setup', a.setup) : null,
+        btn('Back', a.back, { quiet: true, small: 'Esc' }),
+      ),
+    ),
+  );
+}
+
+// ------------------------------------------------------------------ pause
+
+export function pauseScreen(
+  title: string,
+  inLesson: boolean,
+  a: { resume(): void; restart(): void; settings(): void; setup(): void; quit(): void },
+): HTMLElement {
+  return h(
+    'div',
+    { class: 'screen centered' },
+    h(
+      'div',
+      { class: 'card', style: 'width:min(420px,100%)' },
+      h('header', null, h('span', { class: 'label' }, 'Paused'), h('h2', null, title)),
+      h(
+        'nav',
+        { class: 'nav' },
+        btn('Resume', a.resume, { primary: true, small: 'Esc' }),
+        btn(inLesson ? 'Restart lesson' : 'Back to the pad', a.restart, { small: 'R' }),
+        btn('Settings', a.settings),
+        btn('Controller setup', a.setup),
+        btn(inLesson ? 'Leave lesson' : 'Back to flight school', a.quit, { quiet: true }),
+      ),
+      h('p', { class: 'note plain' }, 'Lower the throttle before you resume. The quad carries on exactly where it was.'),
+    ),
+  );
+}
+
+// ------------------------------------------------------------------ debrief
+
+export function debriefScreen(
+  r: LessonResult,
+  l: LessonDef,
+  next: LessonDef | null,
+  nextOpen: boolean,
+  a: { again(): void; next(): void; menu(): void },
+): HTMLElement {
+  const rows = r.metrics.map((m) =>
+    h(
+      'tr',
+      null,
+      h('td', null, m.label),
+      h('td', { class: 'num' }, m.display),
+      h('td', null, m.thresholds ? medalChip(m.medal, false, 'Below bronze') : h('span', { class: 'label' }, 'not scored')),
+      h(
+        'td',
+        { class: 'num' },
+        m.thresholds
+          ? `${METRIC_INFO[m.id].format(m.thresholds.bronze)} / ${METRIC_INFO[m.id].format(m.thresholds.silver)} / ${METRIC_INFO[m.id].format(m.thresholds.gold)}`
+          : '',
+      ),
+    ),
+  );
+  const headline = r.completed ? (r.medal === 'none' ? 'Finished, but below the standard' : 'Lesson passed') : (r.failReason ?? 'Run ended');
+  const canAdvance = next !== null && nextOpen;
+  return h(
+    'div',
+    { class: 'screen centered' },
+    h(
+      'div',
+      { class: 'card wide' },
+      h('header', null, h('span', { class: 'label' }, `Debrief  ${l.title}`), h('h2', null, headline)),
+      h(
+        'div',
+        { class: 'result-head' },
+        medalChip(r.completed ? r.medal : 'none', true, r.completed ? 'No medal' : 'Not finished'),
+        h('div', { class: 'score' }, String(Math.round(r.score)), h('small', null, ' / 100')),
+        h(
+          'div',
+          null,
+          h('div', { class: 'num' }, `Time ${lapClock(r.duration)}   Crashes ${r.crashes}`),
+          r.isPersonalBest ? h('div', { class: 'label', style: 'color:var(--ok)' }, 'New personal best. Your ghost is saved.') : null,
+          r.lapTimes.length > 0 ? h('div', { class: 'num' }, `Laps ${r.lapTimes.map(lapClock).join('  ')}`) : null,
+        ),
+      ),
+      rows.length > 0
+        ? h(
+            'div',
+            { class: 'table-wrap' },
+            h(
+              'table',
+              { class: 'metrics' },
+              h('thead', null, h('tr', null, h('th', null, 'Measured'), h('th', { class: 'num' }, 'You'), h('th', null, 'Medal'), h('th', { class: 'num' }, 'Bronze / silver / gold'))),
+              h('tbody', null, ...rows),
+            ),
+          )
+        : null,
+      r.tips.length > 0 ? h('h3', null, 'What to work on') : null,
+      r.tips.length > 0 ? h('div', { class: 'tips' }, ...r.tips.map((t) => h('div', { class: 'tip' }, h('b', null, t.title), h('span', null, t.body)))) : null,
+      h(
+        'div',
+        { class: 'actions' },
+        canAdvance ? btn(`Next: ${next.title}`, a.next, { primary: true }) : null,
+        btn('Fly it again', a.again, { primary: !canAdvance, small: 'Enter' }),
+        btn('Flight school', a.menu, { quiet: true, small: 'Esc' }),
+      ),
+      next !== null && !nextOpen ? h('p', { class: 'label' }, `Earn ${next.unlock} here to open "${next.title}".`) : null,
+    ),
+  );
+}
+
+// ------------------------------------------------------------------ form helpers
+
+function rangeField(label: string, hint: string, min: number, max: number, step: number, value: number, fmt: (v: number) => string, on: (v: number) => void): HTMLElement {
+  const out = h('output', null, fmt(value));
+  const id = `f-${label.replace(/\W+/g, '-').toLowerCase()}`;
+  const input = h('input', {
+    type: 'range',
+    id,
+    min,
+    max,
+    step,
+    value,
+    oninput: () => {
+      const v = Number(input.value);
+      out.textContent = fmt(v);
+      on(v);
+    },
+  });
+  return h('div', { class: 'field' }, h('label', { for: id }, label), out, input, hint ? h('span', { class: 'hint' }, hint) : null);
+}
+
+function selectField(label: string, hint: string, options: [string, string][], value: string, on: (v: string) => void): HTMLElement {
+  const id = `f-${label.replace(/\W+/g, '-').toLowerCase()}`;
+  const sel = h('select', { id, onchange: () => on(sel.value) }, ...options.map(([v, text]) => h('option', { value: v, selected: v === value }, text)));
+  sel.value = value;
+  return h('div', { class: 'field' }, h('label', { for: id }, label), sel, hint ? h('span', { class: 'hint' }, hint) : null);
+}
+
+function checkField(label: string, hint: string, checked: boolean, on: (v: boolean) => void): HTMLElement {
+  const id = `f-${label.replace(/\W+/g, '-').toLowerCase()}`;
+  const box = h('input', { type: 'checkbox', id, checked, onchange: () => on(box.checked) });
+  box.checked = checked;
+  return h('div', { class: 'field' }, h('label', { for: id }, label), box, hint ? h('span', { class: 'hint' }, hint) : null);
+}
+
+function cloneRates(r: RatesProfile): RatesProfile {
+  return { type: r.type, roll: { ...r.roll }, pitch: { ...r.pitch }, yaw: { ...r.yaw } };
+}
+
+const BETAFLIGHT_TYPE_DEFAULT: RatesProfile = {
+  type: 'betaflight',
+  roll: { a: 1, b: 0.7, expo: 0 },
+  pitch: { a: 1, b: 0.7, expo: 0 },
+  yaw: { a: 1, b: 0.7, expo: 0 },
+};
+
+/** Rates table that edits `settings.rates` in place. */
+function ratesEditor(settings: Settings, changed: () => void): HTMLElement {
+  const wrap = h('div', { style: 'display:flex;flex-direction:column;gap:12px' });
+  const render = (): void => {
+    clear(wrap);
+    const r = settings.rates;
+    const actual = r.type === 'actual';
+    const grid = h(
+      'div',
+      { class: 'rates' },
+      h('span'),
+      h('span', { class: 'hd' }, actual ? 'Centre deg/s' : 'RC rate'),
+      h('span', { class: 'hd' }, actual ? 'Max deg/s' : 'Super rate'),
+      h('span', { class: 'hd' }, 'Expo'),
+    );
+    const summary = h('span', { class: 'hint' });
+    const refresh = (): void => {
+      summary.textContent = `Full stick gives roll ${Math.round(maxRate(r.roll, r.type))}, pitch ${Math.round(maxRate(r.pitch, r.type))}, yaw ${Math.round(maxRate(r.yaw, r.type))} degrees per second.`;
+    };
+    for (const axis of ['roll', 'pitch', 'yaw'] as const) {
+      grid.append(h('span', null, axis[0]!.toUpperCase() + axis.slice(1)));
+      for (const key of ['a', 'b', 'expo'] as const) {
+        const limits = key === 'expo' ? [0, 1, 0.01] : actual ? (key === 'a' ? [10, 500, 5] : [50, 2000, 10]) : key === 'a' ? [0.1, 2.55, 0.01] : [0, 0.99, 0.01];
+        const input = h('input', {
+          type: 'number',
+          'aria-label': `${axis} ${key === 'a' ? (actual ? 'centre sensitivity' : 'RC rate') : key === 'b' ? (actual ? 'maximum rate' : 'super rate') : 'expo'}`,
+          min: limits[0],
+          max: limits[1],
+          step: limits[2],
+          value: r[axis][key],
+          onchange: () => {
+            const v = Number(input.value);
+            if (!Number.isFinite(v)) return;
+            r[axis][key] = Math.min(limits[1]!, Math.max(limits[0]!, v));
+            // In Actual rates the maximum can never be below the centre sensitivity.
+            if (actual && r[axis].b < r[axis].a) r[axis].b = r[axis].a;
+            input.value = String(r[axis][key]);
+            refresh();
+            changed();
+          },
+        });
+        grid.append(input);
+      }
+    }
+    refresh();
+    const set = (p: RatesProfile): void => {
+      settings.rates = cloneRates(p);
+      changed();
+      render();
+    };
+    const text = h('textarea', { placeholder: 'Paste the output of "diff" or "dump" from the Betaflight CLI here', 'aria-label': 'Betaflight CLI text', spellcheck: 'false' });
+    const note = h('div', { class: 'note plain', hidden: true });
+    wrap.append(
+      selectField(
+        'Rates type',
+        'Actual is the Betaflight default since 4.3. Use the same type and numbers as your quad.',
+        [
+          ['actual', 'Actual'],
+          ['betaflight', 'Betaflight'],
+        ],
+        r.type,
+        (v) => set(v === 'betaflight' ? BETAFLIGHT_TYPE_DEFAULT : DEFAULT_RATES),
+      ),
+      grid,
+      summary,
+      h('div', { class: 'actions' }, btn('Betaflight defaults', () => set(DEFAULT_RATES)), btn('Gentle', () => set(BEGINNER_RATES))),
+      text,
+      h(
+        'div',
+        { class: 'actions' },
+        btn('Import rates from Betaflight', () => {
+          const res = importBetaflightRates(text.value);
+          note.hidden = false;
+          if (!res) {
+            note.textContent = 'No rate settings were found in that text. Paste the lines that start with "set", for example "set roll_srate = 67".';
+            return;
+          }
+          settings.rates = cloneRates(res.profile);
+          changed();
+          const msg = `Read ${res.found.length} settings. ${res.warnings.join(' ')}`;
+          render();
+          const shown = wrap.querySelector('.note');
+          if (shown instanceof HTMLElement) {
+            shown.hidden = false;
+            shown.textContent = msg;
+          }
+        }),
+      ),
+      note,
+    );
+  };
+  render();
+  return wrap;
+}
+
+// ------------------------------------------------------------------ settings
+
+export function settingsScreen(settings: Settings, a: { changed(): void; close(): void; resetProgress(): void }): HTMLElement {
+  const ch = a.changed;
+  let armedReset = false;
+  const resetBtn = btn('Erase all progress', () => {
+    if (!armedReset) {
+      armedReset = true;
+      resetBtn.firstElementChild!.textContent = 'Press again to erase medals and ghosts';
+      return;
+    }
+    a.resetProgress();
+    armedReset = false;
+    resetBtn.firstElementChild!.textContent = 'Progress erased';
+  });
+  return h(
+    'div',
+    { class: 'screen centered' },
+    h(
+      'div',
+      { class: 'card wide' },
+      h('header', null, h('span', { class: 'label' }, 'Settings'), h('h2', null, 'Make the simulator match your quad')),
+      h(
+        'div',
+        { class: 'grid2' },
+        h('fieldset', null, h('legend', null, 'Rates'), ratesEditor(settings, ch)),
+        h(
+          'div',
+          { style: 'display:flex;flex-direction:column;gap:24px' },
+          h(
+            'fieldset',
+            null,
+            h('legend', null, 'FPV camera'),
+            rangeField('Camera tilt', 'Start at 10 to 15 degrees. More tilt means you must fly faster to see where you are going.', 0, 55, 1, settings.cameraTilt, (v) => `${v} deg`, (v) => {
+              settings.cameraTilt = v;
+              ch();
+            }),
+            rangeField('Field of view', 'How wide the lens sees, side to side.', 90, 165, 1, settings.fov, (v) => `${v} deg`, (v) => {
+              settings.fov = v;
+              ch();
+            }),
+            rangeField('Lens curve', '0 is a flat image. Higher bends the edges like a real FPV lens.', 0, 1, 0.05, settings.fisheye, (v) => v.toFixed(2), (v) => {
+              settings.fisheye = v;
+              ch();
+            }),
+            selectField(
+              'Video delay',
+              'Adds the delay of a real video link on top of your screen and browser. Off is the right choice on most setups.',
+              [
+                ['0', 'Off'],
+                ['20', '20 ms (analog)'],
+                ['28', '28 ms (digital, low latency)'],
+                ['44', '44 ms (digital, 60 fps)'],
+              ],
+              String(settings.linkDelay),
+              (v) => {
+                settings.linkDelay = Number(v);
+                ch();
+              },
+            ),
+          ),
+          h(
+            'fieldset',
+            null,
+            h('legend', null, 'Graphics and sound'),
+            selectField(
+              'Quality',
+              'Frame rate matters more than detail. If the counter in flight is under 60, go lower.',
+              [
+                ['low', 'Low'],
+                ['medium', 'Medium'],
+                ['high', 'High'],
+              ],
+              settings.quality,
+              (v) => {
+                settings.quality = v as Settings['quality'];
+                ch();
+              },
+            ),
+            selectField('Sky', '', Object.entries(SKY_PRESETS).map(([k, p]) => [k, p.name] as [string, string]), settings.sky, (v) => {
+              settings.sky = v;
+              ch();
+            }),
+            checkField('Motor sound', 'Motor pitch tells you what the throttle is doing.', settings.sound, (v) => {
+              settings.sound = v;
+              ch();
+            }),
+            rangeField('Volume', '', 0, 1, 0.05, settings.volume, (v) => `${Math.round(v * 100)}%`, (v) => {
+              settings.volume = v;
+              ch();
+            }),
+            checkField('Show sticks in flight', 'Useful for reviewing what your thumbs did.', settings.showSticks, (v) => {
+              settings.showSticks = v;
+              ch();
+            }),
+          ),
+        ),
+      ),
+      h('div', { class: 'actions' }, btn('Done', a.close, { primary: true, small: 'Esc' }), resetBtn),
+    ),
+  );
+}
+
+// ------------------------------------------------------------------ free flight
+
+export function freeFlightScreen(settings: Settings, a: { changed(): void; fly(): void; back(): void }): HTMLElement {
+  const ch = a.changed;
+  return h(
+    'div',
+    { class: 'screen centered' },
+    h(
+      'div',
+      { class: 'card' },
+      h('header', null, h('span', { class: 'label' }, 'Free flight'), h('h2', null, 'Brackenfield'), h('p', null, 'No task and no score. Take off from the pad and fly anywhere.')),
+      h(
+        'div',
+        { class: 'grid2' },
+        h(
+          'fieldset',
+          null,
+          h('legend', null, 'Quad'),
+          selectField('Airframe', '', Object.entries(QUAD_PRESETS).map(([k, q]) => [k, q.name] as [string, string]), settings.quad, (v) => {
+            settings.quad = v;
+            ch();
+          }),
+          selectField(
+            'Flight mode',
+            'Acro is what FPV pilots fly. Angle and horizon level the quad for you and teach habits you must unlearn.',
+            [
+              ['acro', 'Acro (rate)'],
+              ['angle', 'Angle (self-levelling)'],
+              ['horizon', 'Horizon'],
+            ],
+            settings.freeMode,
+            (v) => {
+              settings.freeMode = v as FlightMode;
+              ch();
+            },
+          ),
+          selectField(
+            'Tilt limit',
+            'Acro only. Stops the quad tipping past this angle without levelling it.',
+            [
+              ['0', 'Off'],
+              ['25', '25 degrees'],
+              ['35', '35 degrees'],
+              ['45', '45 degrees'],
+            ],
+            String(settings.freeTrainerLimit),
+            (v) => {
+              settings.freeTrainerLimit = Number(v);
+              ch();
+            },
+          ),
+        ),
+        h(
+          'fieldset',
+          null,
+          h('legend', null, 'Conditions'),
+          rangeField('Wind', 'Gusty above 10 km/h.', 0, 12, 0.5, settings.freeWind, (v) => `${Math.round(v * 3.6)} km/h`, (v) => {
+            settings.freeWind = v;
+            ch();
+          }),
+          checkField('Battery runs down', 'Voltage sags under throttle and the pack empties in a few minutes.', settings.freeBattery, (v) => {
+            settings.freeBattery = v;
+            ch();
+          }),
+        ),
+      ),
+      h('div', { class: 'actions' }, btn('Fly', a.fly, { primary: true, small: 'Enter' }), btn('Back', a.back, { quiet: true, small: 'Esc' })),
+    ),
+  );
+}
+
+// ------------------------------------------------------------------ real-world checklist
+
+const CHECKLIST: { title: string; items: string[] }[] = [
+  {
+    title: 'In the simulator',
+    items: [
+      'Pass the checkride at the end of the flight school: no tilt limit, no resets.',
+      'Experienced pilots commonly advise at least 5 to 10 hours of simulator time before a first real flight. Hours alone are not the test; being able to repeat the drills is.',
+      'Fly with the radio you will use at the field, and copy the rates from your quad into Settings so the sticks feel the same.',
+      'Start with 10 to 15 degrees of camera tilt, in the simulator and on the quad.',
+    ],
+  },
+  {
+    title: 'On the bench, props off',
+    items: [
+      'In the Betaflight receiver tab, check that each stick moves the right channel in the right direction.',
+      'Put arming on a switch you can reach without letting go of the sticks.',
+      'Test failsafe: arm with the props off, switch the radio off, and check the motors stop.',
+      'Set the OSD to show battery voltage per cell and flight time.',
+    ],
+  },
+  {
+    title: 'At the field',
+    items: [
+      'Check the rules where you live before you go. Many countries require registration, a test or both, and limit where and how high you may fly.',
+      'Choose an open space well away from people, roads and animals. Bring someone to watch the sky while you are in goggles if your rules require a spotter.',
+      'Fit the props last. Put the quad down, step back, throttle fully down, then arm.',
+      'Fly the same drills as stages 1 to 3: hover, out and back, gentle circuits both ways. Leave tricks for a later pack.',
+    ],
+  },
+  {
+    title: 'Battery and crashes',
+    items: [
+      'Land when the OSD shows about 3.5 volts per cell. Do not fly below 3.3 volts per cell.',
+      'After a crash, disarm at once, before you walk over.',
+      'Check props, arms and the battery before you fly again. A dented or swollen LiPo must not be charged or flown.',
+      'Charge LiPos with a balance charger on a surface that cannot burn, and stay with them while they charge.',
+    ],
+  },
+];
+
+export function checklistScreen(a: { back(): void }): HTMLElement {
+  return h(
+    'div',
+    { class: 'screen centered' },
+    h(
+      'div',
+      { class: 'card wide' },
+      h(
+        'header',
+        null,
+        h('span', { class: 'label' }, 'Checklist'),
+        h('h2', null, 'Before your first real pack'),
+        h('p', null, 'The simulator trains your hands. These are the things it cannot do for you.'),
+      ),
+      h('div', { class: 'grid2' }, ...CHECKLIST.map((s) => h('section', { style: 'display:flex;flex-direction:column;gap:8px' }, h('h3', null, s.title), h('ul', null, ...s.items.map((i) => h('li', null, i)))))),
+      h('p', { class: 'note plain' }, 'General guidance, not legal advice. Rules and safe distances differ from country to country.'),
+      h('div', { class: 'actions' }, btn('Back', a.back, { primary: true, small: 'Esc' })),
+    ),
+  );
+}
+
+// ------------------------------------------------------------------ controller setup
+
+/**
+ * Controller setup: shows the raw axes, runs the "move this stick" wizard and
+ * lets the pilot check the result before saving. Needs `update` every frame.
+ */
+export class SetupScreen {
+  readonly el: HTMLElement;
+  private readonly body: HTMLElement;
+  private readonly axesBox: HTMLElement;
+  private axisRows: { mark: HTMLElement; value: HTMLElement }[] = [];
+  private wizard: MappingWizard | null = null;
+  private pending: InputProfile | null = null;
+  private mode: 'idle' | 'wizard' | 'check' = 'idle';
+  private lastStep = '';
+  private lastDevice: string | null | undefined = undefined;
+  private lastBlocked = false;
+  private progressBar: HTMLElement | null = null;
+  private dotL: HTMLElement | null = null;
+  private dotR: HTMLElement | null = null;
+  private armLamp: HTMLElement | null = null;
+  private readonly test: Sticks = { roll: 0, pitch: 0, yaw: 0, throttle: 0 };
+
+  constructor(
+    private readonly input: InputManager,
+    private readonly a: { close(): void },
+  ) {
+    this.body = h('div', { style: 'display:flex;flex-direction:column;gap:16px' });
+    this.axesBox = h('div', { class: 'axes' });
+    this.el = h(
+      'div',
+      { class: 'screen centered' },
+      h(
+        'div',
+        { class: 'card' },
+        h(
+          'header',
+          null,
+          h('span', { class: 'label' }, 'Controller setup'),
+          h('h2', null, 'Teach the simulator your sticks'),
+          h('p', null, 'A real radio over USB is the point of a trainer: your thumbs learn the same gimbals you will fly with. A gamepad works for a first try.'),
+        ),
+        this.body,
+        h('h3', null, 'What the browser sees'),
+        this.axesBox,
+      ),
+    );
+    this.renderIdle();
+  }
+
+  private device(): Gamepad | null {
+    return this.input.activeDevice();
+  }
+
+  private renderIdle(): void {
+    this.mode = 'idle';
+    this.wizard = null;
+    this.pending = null;
+    clear(this.body);
+    const pad = this.device();
+    this.lastDevice = pad ? pad.id : null;
+    this.lastBlocked = this.input.blocked;
+    const devices = this.input.devices();
+    if (this.input.blocked) {
+      this.body.append(
+        h(
+          'div',
+          { class: 'status warn' },
+          h('b', null, 'Controllers are blocked here. '),
+          'The browser does not let an embedded page read a radio or gamepad. Open the game in its own tab and come back to this screen.',
+        ),
+      );
+    } else if (!pad) {
+      this.body.append(
+        h(
+          'div',
+          { class: 'status warn' },
+          h('b', null, 'No controller found. '),
+          'Plug the radio in by USB and choose joystick mode when it asks (on EdgeTX: "USB Joystick (HID)"). Then move a stick or press a button: browsers only show a controller after it has been used.',
+        ),
+      );
+    } else {
+      const saved = this.input.profileFor(pad.id);
+      const standard = pad.mapping === 'standard';
+      this.body.append(
+        h(
+          'div',
+          { class: `status ${saved || standard ? 'ok' : 'warn'}` },
+          h('b', null, deviceLabel(pad.id)),
+          saved
+            ? ` has a saved setup (${saved.throttleMode === 'full' ? 'full-travel throttle' : 'centre-up throttle'}).`
+            : standard
+              ? ' is a standard gamepad and works without setup: left stick throttle and yaw, right stick pitch and roll. Throttle is centre-up.'
+              : ' needs setting up. Radios do not report which axis is which, so the simulator has to watch you move each stick.',
+        ),
+      );
+      if (devices.length > 1) {
+        const sel = h(
+          'select',
+          {
+            'aria-label': 'Controller',
+            onchange: () => {
+              this.input.preferred = Number(sel.value);
+              this.renderIdle();
+            },
+          },
+          ...devices.map((d) => h('option', { value: d.index, selected: d.index === pad.index }, deviceLabel(d.id))),
+        );
+        this.body.append(h('div', { class: 'field' }, h('label', null, 'Controller'), sel));
+      }
+    }
+    this.body.append(
+      h(
+        'div',
+        { class: 'actions' },
+        btn(pad && this.input.profileFor(pad.id) ? 'Run setup again' : 'Start setup', () => this.startWizard(), { primary: true, disabled: !pad }),
+        pad && this.input.profileFor(pad.id)
+          ? btn('Forget this setup', () => {
+              this.input.forgetProfile(pad.id);
+              this.renderIdle();
+            })
+          : null,
+        btn('Back', this.a.close, { quiet: true, small: 'Esc' }),
+      ),
+    );
+  }
+
+  private startWizard(): void {
+    const pad = this.device();
+    if (!pad) return;
+    this.wizard = new MappingWizard(pad.id);
+    this.mode = 'wizard';
+    this.lastStep = '';
+  }
+
+  private renderWizardStep(): void {
+    const w = this.wizard;
+    if (!w) return;
+    clear(this.body);
+    const prompt = WIZARD_PROMPTS[w.step];
+    this.progressBar = h('i');
+    const order = ['sweep', 'rest', 'throttle', 'yaw', 'pitch', 'roll', 'arm'];
+    this.body.append(
+      h('span', { class: 'label' }, `Step ${order.indexOf(w.step) + 1} of ${order.length}`),
+      h('h2', { style: 'font-size:22px' }, prompt.title),
+      h('p', null, prompt.body),
+      h('div', { class: 'progress' }, this.progressBar),
+      h(
+        'div',
+        { class: 'actions' },
+        w.step === 'arm' ? btn('Skip, I will arm with Enter', () => w.skip()) : null,
+        btn('Cancel', () => this.renderIdle(), { quiet: true }),
+      ),
+    );
+  }
+
+  private renderCheck(): void {
+    this.mode = 'check';
+    clear(this.body);
+    const p = this.pending;
+    if (!p) return;
+    this.dotL = h('i');
+    this.dotR = h('i');
+    this.armLamp = h('span', { class: 'medal' }, 'Arm off');
+    const prompt = WIZARD_PROMPTS.done;
+    this.body.append(
+      h('h2', { style: 'font-size:22px' }, prompt.title),
+      h('p', null, prompt.body),
+      h('div', { class: 'stickpair' }, h('div', { class: 'stickbox' }, this.dotL), h('div', { class: 'stickbox' }, this.dotR), p.arm ? this.armLamp : null),
+      h(
+        'p',
+        { class: 'note plain' },
+        p.throttleMode === 'full'
+          ? 'Throttle uses the whole stick travel, as on a radio: bottom is zero. No deadzone is applied.'
+          : 'Throttle is centre-up because this stick springs back to the middle: centre is zero, fully up is full throttle. A small deadzone is applied.',
+      ),
+      h(
+        'div',
+        { class: 'actions' },
+        btn('Save', () => {
+          this.input.saveProfile(p);
+          this.renderIdle();
+        }, { primary: true }),
+        btn(p.throttleMode === 'full' ? 'My throttle springs back' : 'My throttle stays where I leave it', () => {
+          const full = p.throttleMode !== 'full';
+          const t = p.axes.throttle;
+          p.throttleMode = full ? 'full' : 'centerUp';
+          p.deadzone = full ? 0 : 0.06;
+          if (!full) t.center = (t.hi + t.lo) / 2;
+          this.renderCheck();
+        }),
+        btn('Run again', () => this.startWizard()),
+        btn('Cancel', () => this.renderIdle(), { quiet: true }),
+      ),
+    );
+  }
+
+  /** Call once per frame while the screen is shown. */
+  update(dt: number): void {
+    const axes = this.input.rawAxes;
+    const buttons = this.input.rawButtons;
+
+    // Raw axis bars
+    if (this.axisRows.length !== axes.length) {
+      clear(this.axesBox);
+      this.axisRows = [];
+      if (axes.length === 0) this.axesBox.append(h('span', null, 'No axes yet'));
+      for (let i = 0; i < axes.length; i++) {
+        const mark = h('i');
+        const value = h('span', { class: 'num' }, '0.00');
+        this.axesBox.append(h('span', null, `Axis ${i}`), h('div', { class: 'bar' }, mark), value);
+        this.axisRows.push({ mark, value });
+      }
+    }
+    for (let i = 0; i < axes.length; i++) {
+      const v = axes[i] ?? 0;
+      const row = this.axisRows[i]!;
+      row.mark.style.left = `${Math.max(0, Math.min(100, (v + 1) * 50))}%`;
+      row.value.textContent = (v >= 0 ? ' ' : '') + v.toFixed(2);
+    }
+
+    if (this.mode === 'idle') {
+      const pad = this.device();
+      const id = pad ? pad.id : null;
+      if (id !== this.lastDevice || this.input.blocked !== this.lastBlocked) this.renderIdle();
+      return;
+    }
+    if (this.mode === 'wizard' && this.wizard) {
+      const w = this.wizard;
+      if (!this.device()) {
+        this.renderIdle();
+        return;
+      }
+      w.update(dt, axes, buttons);
+      if (w.step !== this.lastStep) {
+        this.lastStep = w.step;
+        if (w.step === 'done') {
+          this.pending = w.result();
+          if (this.pending) this.renderCheck();
+          else this.renderIdle();
+          return;
+        }
+        this.renderWizardStep();
+      }
+      if (this.progressBar) this.progressBar.style.width = `${Math.round(w.progress * 100)}%`;
+      return;
+    }
+    if (this.mode === 'check' && this.pending) {
+      const s = sticksFromProfile(this.pending, axes, this.test);
+      if (this.dotL && this.dotR) {
+        this.dotL.style.left = `${50 + s.yaw * 46}%`;
+        this.dotL.style.top = `${96 - s.throttle * 92}%`;
+        this.dotR.style.left = `${50 + s.roll * 46}%`;
+        this.dotR.style.top = `${50 - s.pitch * 46}%`;
+      }
+      const arm = this.pending.arm;
+      if (arm && this.armLamp) {
+        const on = arm.kind === 'button' ? (buttons[arm.index]?.pressed ?? false) : arm.onAbove ? (axes[arm.index] ?? 0) > arm.threshold : (axes[arm.index] ?? 0) < arm.threshold;
+        this.armLamp.textContent = on ? 'Arm on' : 'Arm off';
+        this.armLamp.className = `medal${on ? ' gold' : ''}`;
+      }
+    }
+  }
+}

@@ -67,7 +67,7 @@ Last updated: 2026-12-06
 ## Log
 
 - 2026-12-06 — Specs written. Scaffold, rate curves, presets, battery model in place. Controller written, awaiting step-response tests. Research running.
-- 2026-12-06 — Flight core committed (e303293). **Correction to that commit's message:** it said the tests "cover the acceptance checks for R-1..R-7". That was not true for R-1 (no frame-rate test existed) or R-7 (the test band had been widened to 1.5–4.5 min to pass). Both are fixed in the next entry.
+- 2026-12-06 — Flight core committed (b9fe1f9; first made as e303293, then re-hashed when the repository was converted to SHA-256 to match GitHub). **Correction to that commit's message:** it said the tests "cover the acceptance checks for R-1..R-7". That was not true for R-1 (no frame-rate test existed) or R-7 (the test band had been widened to 1.5–4.5 min to pass). Both are fixed in the next entry.
 - 2026-12-06 — Flight core reworked after self-review:
   - R-1 now has a real test: a fixed-step scheduler (`sim/stepper.ts`) and runs at 30 / 60 / 144 fps.
   - R-7 is tested by flight profile (hover 10.3 min, freestyle 4.9 min, race 2.5 min) instead of one loose band.

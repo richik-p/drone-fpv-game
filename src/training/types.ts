@@ -118,8 +118,12 @@ export type Objective =
   | { type: 'arm' }
   /** Climb above `agl` metres under control. */
   | { type: 'takeoff'; agl: number }
-  /** Stay inside a zone. `continuous`: leaving resets the clock. */
-  | { type: 'hover'; zone: number; seconds: number; continuous: boolean }
+  /**
+   * Stay inside a zone. `continuous`: leaving resets the clock.
+   * `yawDeg` (optional): the pilot must also yaw through this many degrees,
+   * in either direction, while inside the zone (the "turn on the spot" drill).
+   */
+  | { type: 'hover'; zone: number; seconds: number; continuous: boolean; yawDeg?: number }
   /** Fly gates in order, `laps` times. */
   | { type: 'gates'; order: number[]; laps: number }
   /** Touch down on a pad and come to rest. */
@@ -290,6 +294,8 @@ export interface LessonResult {
   completed: boolean;
   /** Why the run ended early, if it did. */
   failReason: string | null;
+  /** Machine-readable cause of an early end (optional; absent on completed runs). */
+  failKind?: 'crash' | 'timeout' | 'abort';
   medal: Medal;
   /** 0..100 overall, for the progress bar. */
   score: number;

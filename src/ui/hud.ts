@@ -1,0 +1,238 @@
+/**
+ * In-flight overlay: an OSD laid out like the one a Betaflight quad puts in
+ * the goggles (battery, timer, throttle, altitude, speed, warnings), plus the
+ * training aids a real OSD does not have (task panel, target markers, sticks).
+ */
+
+import type { Sticks } from '../sim/controller';
+import type { SessionHud } from '../training/types';
+import { clock, h, lapClock, TextCell } from './dom';
+
+export interface HudFrame {
+  fpv: boolean;
+  /** Centre warning line: DISARMED, an arming refusal, LOW BATTERY and so on. Empty for none. */
+  status: string;
+  statusKind: 'info' | 'warn' | 'bad';
+  volts: number;
+  cellVolts: number;
+  mah: number;
+  /** Flight time since arming (s). */
+  timer: number;
+  /** Motor throttle after the throttle curve, 0..1. */
+  throttle: number;
+  /** Height above the ground (m). */
+  altitude: number;
+  /** Ground speed (m/s). */
+  speed: number;
+  modeText: string;
+  sticks: Sticks;
+  showSticks: boolean;
+  fps: number;
+  lowFps: boolean;
+  task: SessionHud | null;
+  toast: { text: string; kind: 'good' | 'warn' | 'bad' | 'info' } | null;
+}
+
+interface Marker {
+  el: HTMLElement;
+  label: TextCell;
+  shown: boolean;
+  off: boolean;
+}
+
+export class Hud {
+  readonly el: HTMLElement;
+  private readonly battery: TextCell;
+  private readonly batteryEl: HTMLElement;
+  private readonly status: TextCell;
+  private readonly statusEl: HTMLElement;
+  private readonly bl: TextCell;
+  private readonly bc: TextCell;
+  private readonly br: TextCell;
+  private readonly crosshair: HTMLElement;
+  private readonly task: HTMLElement;
+  private readonly taskObj: TextCell;
+  private readonly taskLeft: TextCell;
+  private readonly taskRight: TextCell;
+  private readonly taskBar: HTMLElement;
+  private readonly taskLap: TextCell;
+  private readonly toast: HTMLElement;
+  private readonly toastText: TextCell;
+  private readonly sticks: HTMLElement;
+  private readonly dotL: HTMLElement;
+  private readonly dotR: HTMLElement;
+  private readonly hint: HTMLElement;
+  private readonly perf: TextCell;
+  private readonly markers: Marker[] = [];
+  private lastStatusKind = '';
+  private lastBatteryKind = '';
+  private lastToastKind = '';
+  private lastBar = -1;
+
+  constructor(parent: HTMLElement) {
+    const cell = (cls: string) => {
+      const el = h('div', { class: cls });
+      return new TextCell(el);
+    };
+    this.battery = cell('osd tl');
+    this.batteryEl = this.battery.el;
+    this.status = cell('osd tc');
+    this.statusEl = this.status.el;
+    this.bl = cell('osd bl');
+    this.bc = cell('osd bc');
+    this.br = cell('osd br');
+    this.crosshair = h('div', { class: 'crosshair' });
+
+    this.taskObj = cell('obj');
+    this.taskLeft = new TextCell(h('span'));
+    this.taskRight = new TextCell(h('span'));
+    this.taskBar = h('i');
+    this.taskLap = new TextCell(h('div', { class: 'meta' }));
+    this.task = h(
+      'div',
+      { class: 'task' },
+      this.taskObj.el,
+      h('div', { class: 'progress' }, this.taskBar),
+      h('div', { class: 'meta' }, this.taskLeft.el, this.taskRight.el),
+      this.taskLap.el,
+    );
+
+    this.toastText = new TextCell(h('span'));
+    this.toast = h('div', { class: 'toast', role: 'status' }, this.toastText.el);
+
+    this.dotL = h('i');
+    this.dotR = h('i');
+    this.sticks = h('div', { class: 'stickpair' }, h('div', { class: 'stickbox' }, this.dotL), h('div', { class: 'stickbox' }, this.dotR));
+
+    this.hint = h('div', { class: 'hint' });
+    this.perf = cell('perf');
+
+    for (let i = 0; i < 2; i++) {
+      const label = new TextCell(h('span'));
+      const el = h('div', { class: i === 0 ? 'marker' : 'marker next' }, label.el);
+      el.hidden = true;
+      this.markers.push({ el, label, shown: false, off: false });
+    }
+
+    this.el = h(
+      'div',
+      { class: 'hud', 'aria-hidden': 'true' },
+      this.markers[1]!.el,
+      this.markers[0]!.el,
+      this.crosshair,
+      this.batteryEl,
+      this.statusEl,
+      this.bl.el,
+      this.bc.el,
+      this.br.el,
+      this.task,
+      this.toast,
+      this.sticks,
+      this.hint,
+      this.perf.el,
+    );
+    this.el.hidden = true;
+    this.toast.hidden = true;
+    this.task.hidden = true;
+    parent.append(this.el);
+  }
+
+  show(on: boolean): void {
+    this.el.hidden = !on;
+  }
+
+  /** Key hints along the bottom edge: pairs of [key, what it does]. */
+  setHint(keys: [string, string][]): void {
+    this.hint.replaceChildren();
+    keys.forEach(([k, label], i) => {
+      if (i > 0) this.hint.append('   ');
+      this.hint.append(h('kbd', null, k), ` ${label}`);
+    });
+  }
+
+  update(f: HudFrame): void {
+    // Battery: pack voltage, per-cell voltage and capacity used, as on a real OSD.
+    this.battery.set(`${f.volts.toFixed(1)}V  ${f.cellVolts.toFixed(2)}V\n${Math.round(f.mah)} mAh`);
+    const bk = f.cellVolts < 3.3 ? 'bad' : f.cellVolts < 3.5 ? 'warn' : '';
+    if (bk !== this.lastBatteryKind) {
+      this.lastBatteryKind = bk;
+      this.batteryEl.style.color = bk === 'bad' ? 'var(--bad)' : bk === 'warn' ? 'var(--warn)' : '';
+    }
+
+    this.status.set(f.status);
+    if (f.statusKind !== this.lastStatusKind) {
+      this.lastStatusKind = f.statusKind;
+      this.statusEl.style.color = f.statusKind === 'bad' ? 'var(--bad)' : f.statusKind === 'warn' ? 'var(--warn)' : '';
+      this.statusEl.classList.toggle('blink', f.statusKind === 'bad');
+    }
+
+    this.bl.set(`THR ${String(Math.round(f.throttle * 100)).padStart(3, ' ')}%\nALT ${f.altitude.toFixed(1).padStart(5, ' ')}m`);
+    this.bc.set(`${clock(f.timer)}\n${f.modeText}`);
+    this.br.set(`${String(Math.round(f.speed * 3.6)).padStart(3, ' ')} km/h`);
+    this.crosshair.hidden = !f.fpv;
+
+    // Training task
+    const t = f.task;
+    this.task.hidden = t === null;
+    if (t) {
+      this.taskObj.set(t.objectiveText);
+      this.taskLeft.set(t.objectiveCount > 0 ? `Step ${Math.min(t.objectiveIndex + 1, t.objectiveCount)} / ${t.objectiveCount}` : '');
+      this.taskRight.set(t.progressText);
+      const bar = Math.round(t.progress * 100);
+      if (bar !== this.lastBar) {
+        this.lastBar = bar;
+        this.taskBar.style.width = `${bar}%`;
+      }
+      if (t.lap) {
+        const parts = [`Lap ${t.lap.current} / ${t.lap.total}`];
+        if (t.lap.last !== null) parts.push(`last ${lapClock(t.lap.last)}`);
+        if (t.lap.best !== null) parts.push(`best ${lapClock(t.lap.best)}`);
+        this.taskLap.set(parts.join('   '));
+      } else {
+        this.taskLap.set(t.crashes > 0 ? `Crashes ${t.crashes}` : '');
+      }
+    }
+
+    // Toast
+    this.toast.hidden = f.toast === null;
+    if (f.toast) {
+      this.toastText.set(f.toast.text);
+      if (f.toast.kind !== this.lastToastKind) {
+        this.lastToastKind = f.toast.kind;
+        this.toast.className = `toast ${f.toast.kind}`;
+      }
+    }
+
+    // Sticks, Mode 2: left = throttle and yaw, right = pitch and roll.
+    this.sticks.hidden = !f.showSticks;
+    if (f.showSticks) {
+      const s = f.sticks;
+      this.dotL.style.left = `${50 + s.yaw * 46}%`;
+      this.dotL.style.top = `${96 - s.throttle * 92}%`;
+      this.dotR.style.left = `${50 + s.roll * 46}%`;
+      this.dotR.style.top = `${50 - s.pitch * 46}%`;
+    }
+
+    this.perf.set(f.lowFps ? `${Math.round(f.fps)} fps: too low to train on. Lower the graphics quality in Settings.` : `${Math.round(f.fps)} fps`);
+    this.perf.el.classList.toggle('warn', f.lowFps);
+  }
+
+  /**
+   * Place a target marker. `x`, `y` are CSS pixels; when `onScreen` is false
+   * the position has already been clamped to the edge of the view.
+   */
+  setMarker(i: 0 | 1, show: boolean, x = 0, y = 0, onScreen = true, label = ''): void {
+    const m = this.markers[i]!;
+    if (show !== m.shown) {
+      m.shown = show;
+      m.el.hidden = !show;
+    }
+    if (!show) return;
+    m.el.style.transform = `translate(${x.toFixed(1)}px, ${y.toFixed(1)}px)`;
+    if (onScreen === m.off) {
+      m.off = !onScreen;
+      m.el.classList.toggle('off', m.off);
+    }
+    m.label.set(label);
+  }
+}
