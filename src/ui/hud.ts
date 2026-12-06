@@ -213,7 +213,7 @@ export class Hud {
       this.dotR.style.top = `${50 - s.pitch * 46}%`;
     }
 
-    this.perf.set(f.lowFps ? `${Math.round(f.fps)} fps: too low to train on. Lower the graphics quality in Settings.` : `${Math.round(f.fps)} fps`);
+    this.perf.set(f.lowFps ? `${Math.round(f.fps)} fps is too low to train on. Lower Quality in Settings.` : `${Math.round(f.fps)} fps`);
     this.perf.el.classList.toggle('warn', f.lowFps);
   }
 

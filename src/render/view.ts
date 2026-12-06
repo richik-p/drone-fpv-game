@@ -32,8 +32,8 @@ interface Quality {
 
 const QUALITY: Record<QualityName, Quality> = {
   low: { maxPixelRatio: 1, shadowMap: 1024, shadowRange: 45, bloom: false, samples: 0, supersample: 1, treeLod: 150, chromatic: 0 },
-  medium: { maxPixelRatio: 1.25, shadowMap: 2048, shadowRange: 70, bloom: true, samples: 2, supersample: 1.25, treeLod: 280, chromatic: 0.0035 },
-  high: { maxPixelRatio: 2, shadowMap: 4096, shadowRange: 95, bloom: true, samples: 4, supersample: 1.5, treeLod: 440, chromatic: 0.0045 },
+  medium: { maxPixelRatio: 1.25, shadowMap: 2048, shadowRange: 70, bloom: true, samples: 2, supersample: 1.25, treeLod: 280, chromatic: 0.001 },
+  high: { maxPixelRatio: 2, shadowMap: 4096, shadowRange: 95, bloom: true, samples: 4, supersample: 1.5, treeLod: 440, chromatic: 0.0014 },
 };
 
 export interface CameraSettings {
@@ -97,7 +97,7 @@ export class GameView {
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.shadowMap.enabled = true;
-    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    this.renderer.shadowMap.type = THREE.PCFShadowMap;
 
     this.env = new Environment(this.renderer, this.scene);
     // Keep the sky box inside the far plane.
@@ -245,8 +245,8 @@ export class GameView {
     const fpv = this.mode === 'fpv';
     this.post.setLens(this.lens, {
       chromatic: fpv ? this.quality.chromatic : 0,
-      vignette: fpv ? 0.42 : 0.12,
-      grain: fpv ? 0.55 : 0.15,
+      vignette: fpv ? 0.34 : 0.1,
+      grain: fpv ? 0.16 : 0.05,
       noise: fpv ? f.linkNoise : 0,
       fade: f.fade,
       time: f.time,

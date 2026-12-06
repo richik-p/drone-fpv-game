@@ -44,6 +44,8 @@ export class InputManager {
   rawButtons: readonly { pressed: boolean }[] = [];
   /** Device chosen by the pilot (Gamepad.index), or -1 for automatic. */
   preferred = -1;
+  /** Set while flying, so the flight keys do not also scroll the page. */
+  capture = false;
 
   private profiles: Record<string, InputProfile> = {};
   private readonly keys = new Set<string>();
@@ -72,7 +74,8 @@ export class InputManager {
       this.keys.add(e.code);
       if (FLIGHT_KEYS.has(e.code)) {
         this.lastKeyActivity = this.clock;
-        e.preventDefault();
+        // Only while flying: in the menus, arrows scroll and Space presses buttons.
+        if (this.capture) e.preventDefault();
       }
     });
     target.addEventListener('keyup', (e) => this.keys.delete(e.code));

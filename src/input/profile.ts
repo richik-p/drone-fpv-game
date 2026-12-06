@@ -72,7 +72,8 @@ export function centredAxis(raw: number, m: AxisMap, deadzone: number): number {
 export function fullAxis(raw: number, m: AxisMap): number {
   const span = m.hi - m.lo;
   if (Math.abs(span) < 1e-6) return 0;
-  return clamp((raw - m.lo) / span, 0, 1);
+  // "+ 0" turns a negative zero (inverted axis at its low end) into a plain zero.
+  return clamp((raw - m.lo) / span, 0, 1) + 0;
 }
 
 export function readSwitch(s: SwitchMap | null, axes: ArrayLike<number>, buttons: ArrayLike<{ pressed: boolean }>): boolean {

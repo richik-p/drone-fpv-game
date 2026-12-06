@@ -253,6 +253,7 @@ button {
 }
 
 .stage {
+  flex: none;
   background: var(--panel);
   border: 1px solid var(--line);
   border-radius: 8px;
@@ -384,6 +385,11 @@ button {
 
 .card.wide {
   width: min(920px, 100%);
+}
+
+/* The card scrolls as a whole; nothing inside it may be squeezed to fit. */
+.card > * {
+  flex: none;
 }
 
 .card > header {
@@ -953,8 +959,8 @@ input[type='checkbox'] {
 
 .perf {
   position: absolute;
-  right: 4%;
-  bottom: 2%;
+  left: 5%;
+  top: 2%;
   font-size: 11px;
   color: rgba(233, 238, 242, 0.7);
   text-shadow: 0 0 3px #000;
