@@ -1,0 +1,96 @@
+# Requirements
+
+## Purpose
+
+Sticktime is an FPV drone simulator whose job is to make people better at
+flying **real** FPV quadcopters. It is a trainer first and a game second: every
+feature is judged by whether practice in it transfers to a real quad.
+
+## Who it is for
+
+| Persona | Starting point | What they need |
+| --- | --- | --- |
+| Newcomer | Never flown, may not own a radio yet | A path from zero to a controlled hover and circuit in acro mode |
+| Sim graduate | Can fly in a sim, about to fly a real quad | Drills that expose bad habits; battery, link and wind exposure |
+| Returning pilot | Flies real quads | Their own rates and camera tilt, focused drills, honest metrics |
+| Instructor | Trains others | A curriculum with objective pass standards they can point students at |
+
+## Product principles
+
+1. **Transfer over spectacle.** Where realism and fun conflict, realism wins in
+   training modes.
+2. **The pilot's real setup.** Rates, expo, camera tilt, FOV and radio mapping
+   use the same numbers as Betaflight and EdgeTX.
+3. **Measure, then coach.** Every drill produces objective numbers and one or
+   two concrete things to change, shown after the run rather than during it.
+4. **Zero friction.** Opens from a URL, no install, no account.
+
+## Functional requirements
+
+Each requirement lists its acceptance check. IDs are stable.
+
+### Flight model
+
+| ID | Requirement | Accepted when |
+| --- | --- | --- |
+| R-1 | Rigid-body quadrotor simulated at a fixed 1 kHz step, independent of frame rate | Same inputs give the same trajectory at 30 and 144 fps (unit test) |
+| R-2 | Per-motor thrust with first-order motor lag, thrust falling with inflow, reaction torque | Hover throttle 25–35 %, thrust-to-weight 8–10:1, top speed 130–170 km/h for the 5" preset (unit tests) |
+| R-3 | Betaflight rate curves (Actual and Betaflight types) with expo, numerically identical to the firmware formulas | Table test against known values (e.g. 70/670/0 gives 670 deg/s at full stick) |
+| R-4 | Rate-mode PID controller with feedforward, airmode and mixer saturation; Angle and Horizon modes for assisted lessons | Step response reaches 90 % of a 400 deg/s command in under 80 ms with under 12 % overshoot at 25 %, 50 % and 90 % throttle |
+| R-5 | Secondary effects pilots feel: prop wash, ground effect, battery sag, drag, wind and gusts | Each effect can be toggled and has a test showing it changes the trajectory in the expected direction |
+| R-6 | Collisions with terrain, gates, trees and structures; hard impacts end the flight, soft touches do not | Quad rests on the pad without jitter; a 10 m/s gate strike is a crash; a 1 m/s landing is not |
+| R-7 | Battery model with capacity, sag and a low-voltage warning | A hover-only flight lasts 7–11 min, aggressive flight 2.5–4.5 min |
+
+### Controls
+
+| ID | Requirement | Accepted when |
+| --- | --- | --- |
+| R-8 | RC transmitters and gamepads through the Gamepad API, any axis order | A guided "move this stick" wizard produces a working Mode 2 mapping without typing axis numbers |
+| R-9 | Per-axis calibration, inversion, and no forced deadzone for radios | Full stick travel maps to exactly -1..1; centre error under 1 % after calibration |
+| R-10 | Keyboard fallback so the game is explorable without a controller, clearly labelled as not for training | All lessons are startable from the keyboard |
+| R-11 | Arm / disarm discipline: throttle must be low to arm; arming is an explicit action | Arming with throttle above 5 % is refused with an on-screen reason |
+| R-12 | Rates, camera tilt, FOV, throttle limit and flight mode are user-editable and persist | Values survive a page reload |
+
+### Training
+
+| ID | Requirement | Accepted when |
+| --- | --- | --- |
+| R-13 | A staged curriculum from first hover to race laps and basic freestyle, with mastery gating | Later stages unlock only after the previous stage is passed |
+| R-14 | Each drill states its goal, scores the run on objective metrics and awards bronze / silver / gold | Thresholds are data, not code; a debrief screen shows every metric |
+| R-15 | Metrics: time, gates, crashes, altitude and position error, throttle and stick smoothness, lap consistency, landing accuracy and touchdown speed | Each metric has a unit test on a synthetic flight |
+| R-16 | Coaching: the debrief names the weakest metric and gives one specific correction | Every metric has at least one tip mapped to it |
+| R-17 | Free flight in the full map with the selected quad and weather | Reachable from the main menu at any time |
+| R-18 | Personal bests are stored and a ghost of the best run can be raced | Ghost replays the stored run within 0.2 m of the original path |
+| R-19 | Real-world factors as drills: wind, battery management, video link degradation | Each is a selectable lesson modifier |
+
+### Presentation
+
+| ID | Requirement | Accepted when |
+| --- | --- | --- |
+| R-20 | Realistic outdoor scene: physical sky and sun, shadows, terrain, vegetation, structures, atmosphere | Screenshot review; no flat-shaded placeholder geometry in the default map |
+| R-21 | FPV camera model: configurable uptilt and FOV, lens distortion, optional analog / digital link artefacts | Tilt 0–60 deg and FOV 90–170 deg adjustable in settings |
+| R-22 | Betaflight-style OSD: voltage, mAh, timer, throttle, altitude, speed, mode, warnings | All fields update live |
+| R-23 | Motor audio driven by actual motor RPM | Pitch tracks throttle with no audible stepping |
+| R-24 | Runs at 60 fps or better on a mid-range laptop GPU, with quality presets | Low preset holds 60 fps on integrated graphics |
+| R-25 | Line-of-sight and chase views in addition to FPV | View cycles with one key |
+
+### Platform
+
+| ID | Requirement | Accepted when |
+| --- | --- | --- |
+| R-26 | Runs in current Chrome, Edge, Firefox and Safari with no install and no account | `npm run build` output is a static site |
+| R-27 | No external asset downloads at runtime; all art is procedural or bundled | Works offline after first load |
+| R-28 | Physics, rates and scoring are covered by automated tests | `npm test` passes in CI-style headless run |
+
+## Out of scope for the first release
+
+- Multiplayer and online leaderboards (would need accounts and a server).
+- A track editor.
+- VR / goggles output.
+- Photorealistic scanned environments.
+
+## What the simulator deliberately does not claim
+
+A simulator cannot teach LiPo safety, pre-flight checks, failsafe setup, local
+airspace rules, or the fear of crashing something expensive. The game says so
+on its "before your first real pack" checklist instead of pretending otherwise.

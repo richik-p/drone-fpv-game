@@ -1,0 +1,324 @@
+/**
+ * A compact Betaflight-style flight controller.
+ *
+ * Structure follows the real firmware: stick -> rate curve -> RC smoothing ->
+ * rate PID with feedforward, D on measurement, I-term relax -> X mixer with
+ * airmode. The gains are derived from the airframe so each preset behaves like
+ * a quad that has been tuned, not like a generic arcade model.
+ *
+ * Pilot axis convention used everywhere in this file:
+ *   roll  > 0 : roll right
+ *   pitch > 0 : nose down (stick forward)
+ *   yaw   > 0 : yaw right (clockwise seen from above)
+ */
+
+import type { QuadParams } from './params';
+import { applyRates, DEFAULT_RATES, type RatesProfile } from './rates';
+
+export type FlightMode = 'acro' | 'angle' | 'horizon';
+
+export interface Sticks {
+  roll: number;
+  pitch: number;
+  yaw: number;
+  /** 0..1 */
+  throttle: number;
+}
+
+export interface ControllerConfig {
+  rates: RatesProfile;
+  mode: FlightMode;
+  /** Max tilt in angle mode (deg). */
+  angleLimit: number;
+  /** Angle-mode self-level gain (deg/s of rate per deg of error). */
+  levelGain: number;
+  /** Scales the top of the throttle range (Betaflight throttle_limit_percent / 100). */
+  throttleLimit: number;
+  /** Throttle expo 0..1 around throttleMid. */
+  throttleExpo: number;
+  throttleMid: number;
+  /** RC smoothing cutoff (Hz). */
+  rcSmoothingHz: number;
+}
+
+export const DEFAULT_CONTROLLER_CONFIG: ControllerConfig = {
+  rates: DEFAULT_RATES,
+  mode: 'acro',
+  angleLimit: 50,
+  levelGain: 6,
+  throttleLimit: 1,
+  throttleExpo: 0,
+  throttleMid: 0.5,
+  rcSmoothingHz: 45,
+};
+
+const DEG = Math.PI / 180;
+
+interface AxisState {
+  i: number;
+  dFilt: number;
+  prevGyro: number;
+  sp1: number;
+  sp2: number;
+  prevSp: number;
+  spLp: number;
+  ffFilt: number;
+}
+
+function newAxis(): AxisState {
+  return { i: 0, dFilt: 0, prevGyro: 0, sp1: 0, sp2: 0, prevSp: 0, spLp: 0, ffFilt: 0 };
+}
+
+interface AxisGains {
+  kp: number;
+  ki: number;
+  kd: number;
+  kff: number;
+  limit: number;
+}
+
+export interface Attitude {
+  /** Roll angle, right positive (rad). */
+  roll: number;
+  /** Pitch angle, nose down positive (rad). */
+  pitch: number;
+}
+
+export class FlightController {
+  readonly config: ControllerConfig;
+  private readonly params: QuadParams;
+  private readonly axes: [AxisState, AxisState, AxisState] = [newAxis(), newAxis(), newAxis()];
+  private readonly gains: [AxisGains, AxisGains, AxisGains];
+  private readonly mixRoll: number[];
+  private readonly mixPitch: number[];
+  private readonly mixYaw: number[];
+  private airmodeActive = false;
+  private throttleFilt = 0;
+
+  /** Smoothed rate setpoints (deg/s), exposed for OSD / analytics. */
+  readonly setpoint = { roll: 0, pitch: 0, yaw: 0 };
+  /** Last motor commands 0..1. */
+  readonly motorOut = new Float64Array(4);
+  /** True while any motor command is pinned at a limit. */
+  saturated = false;
+
+  constructor(params: QuadParams, config: Partial<ControllerConfig> = {}) {
+    this.params = params;
+    this.config = { ...DEFAULT_CONTROLLER_CONFIG, ...config };
+    this.mixRoll = params.motors.map((m) => -Math.sign(m.x));
+    this.mixPitch = params.motors.map((m) => Math.sign(m.z));
+    this.mixYaw = params.motors.map((m) => m.spin);
+    this.gains = this.deriveGains();
+  }
+
+  /**
+   * Derive PID gains from the airframe. We compute the angular acceleration a
+   * unit of mixer command produces at a reference throttle, then place the
+   * closed-loop poles of (rate loop + first-order motor) where a well tuned
+   * quad of that class sits.
+   */
+  private deriveGains(): [AxisGains, AxisGains, AxisGains] {
+    const p = this.params;
+    const cRef = 0.32;
+    // d(thrust)/d(command) per motor at the reference command; thrust ~ c^2.
+    const dT = 2 * p.maxThrust * cRef;
+    let gRoll = 0;
+    let gPitch = 0;
+    let gYaw = 0;
+    for (let i = 0; i < p.motors.length; i++) {
+      const m = p.motors[i]!;
+      gRoll += Math.abs(m.x) * dT;
+      gPitch += Math.abs(m.z) * dT;
+      gYaw += p.torqueRatio * dT;
+    }
+    gRoll /= p.inertia.z;
+    gPitch /= p.inertia.x;
+    gYaw /= p.inertia.y;
+    const tau = p.motorTauUp;
+    const design = (g: number, wn: number, zeta: number, ffFrac: number, limit: number): AxisGains => {
+      const kp = (wn * wn * tau) / g;
+      const kd = Math.max(0, 2 * zeta * wn * tau - 1) / g;
+      return { kp, ki: kp * 7, kd, kff: ffFrac / g, limit };
+    };
+    return [
+      design(gRoll, 58, 0.78, 0.55, 0.5),
+      design(gPitch, 58, 0.78, 0.55, 0.5),
+      // Yaw has an order of magnitude less authority; the rotor reaction
+      // torque gives it natural lead, so no D term (as in Betaflight defaults).
+      design(gYaw, 26, 0.5, 0.25, 0.4),
+    ];
+  }
+
+  reset(): void {
+    for (const a of this.axes) Object.assign(a, newAxis());
+    this.airmodeActive = false;
+    this.throttleFilt = 0;
+    this.motorOut.fill(0);
+    this.setpoint.roll = this.setpoint.pitch = this.setpoint.yaw = 0;
+  }
+
+  /** Throttle stick 0..1 -> motor throttle 0..1 after expo and limit. */
+  throttleCurve(stick: number): number {
+    const c = this.config;
+    let t = Math.max(0, Math.min(1, stick));
+    if (c.throttleExpo > 0) {
+      const mid = c.throttleMid;
+      const d = t - mid;
+      const span = d > 0 ? 1 - mid : mid;
+      const x = span > 0 ? d / span : 0;
+      const shaped = x * (1 - c.throttleExpo) + x * x * x * c.throttleExpo;
+      t = mid + shaped * span;
+    }
+    return t * c.throttleLimit;
+  }
+
+  /**
+   * Run one control step.
+   * @param gyro body rates in pilot axes (rad/s): [roll, pitch, yaw]
+   * @param att  current attitude, only used by angle / horizon modes
+   * @returns motor commands 0..1 (also stored in motorOut)
+   */
+  update(
+    dt: number,
+    sticks: Sticks,
+    gyro: readonly [number, number, number],
+    att: Attitude,
+    armed: boolean,
+  ): Float64Array {
+    const out = this.motorOut;
+    if (!armed) {
+      this.reset();
+      return out;
+    }
+    const cfg = this.config;
+    const r = cfg.rates;
+
+    // ----- rate setpoints (deg/s)
+    let spRoll = applyRates(sticks.roll, r.roll, r.type);
+    let spPitch = applyRates(sticks.pitch, r.pitch, r.type);
+    const spYaw = applyRates(sticks.yaw, r.yaw, r.type);
+
+    if (cfg.mode !== 'acro') {
+      const lim = cfg.angleLimit;
+      const rollErr = sticks.roll * lim - att.roll / DEG;
+      const pitchErr = sticks.pitch * lim - att.pitch / DEG;
+      const lvlRoll = rollErr * cfg.levelGain;
+      const lvlPitch = pitchErr * cfg.levelGain;
+      if (cfg.mode === 'angle') {
+        spRoll = lvlRoll;
+        spPitch = lvlPitch;
+      } else {
+        // Horizon: self-level near centre, pure rate at full deflection.
+        const defl = Math.max(Math.abs(sticks.roll), Math.abs(sticks.pitch));
+        const level = Math.max(0, 1 - defl * 1.35);
+        spRoll = spRoll + (-att.roll / DEG) * cfg.levelGain * level;
+        spPitch = spPitch + (-att.pitch / DEG) * cfg.levelGain * level;
+      }
+    }
+
+    const throttle = this.throttleCurve(sticks.throttle);
+    // Light throttle smoothing, equivalent to RC smoothing on the throttle channel.
+    const kThr = 1 - Math.exp(-dt * 2 * Math.PI * cfg.rcSmoothingHz);
+    this.throttleFilt += (throttle - this.throttleFilt) * kThr;
+    const thr = this.throttleFilt;
+
+    // Airmode engages once the pilot has lifted off, exactly like Betaflight's
+    // airmode_start_throttle_percent, so the quad sits calmly on the pad.
+    if (!this.airmodeActive && thr > 0.2) this.airmodeActive = true;
+
+    const sps = [spRoll * DEG, spPitch * DEG, spYaw * DEG];
+    const u = [0, 0, 0];
+    const kSmooth = 1 - Math.exp(-dt * 2 * Math.PI * cfg.rcSmoothingHz);
+    const kD = 1 - Math.exp(-dt * 2 * Math.PI * 110);
+    const kRelax = 1 - Math.exp(-dt * 2 * Math.PI * 15);
+    const kFf = 1 - Math.exp(-dt * 2 * Math.PI * 60);
+    const relaxThreshold = 40 * DEG;
+
+    for (let k = 0; k < 3; k++) {
+      const a = this.axes[k]!;
+      const g = this.gains[k]!;
+      // PT2 RC smoothing
+      a.sp1 += (sps[k]! - a.sp1) * kSmooth;
+      a.sp2 += (a.sp1 - a.sp2) * kSmooth;
+      const sp = a.sp2;
+      const rate = gyro[k]!;
+      const err = sp - rate;
+
+      // Feedforward on setpoint derivative
+      const spDot = (sp - a.prevSp) / dt;
+      a.prevSp = sp;
+      a.ffFilt += (spDot - a.ffFilt) * kFf;
+
+      // I-term relax: stop integrating while the setpoint is moving quickly
+      a.spLp += (sp - a.spLp) * kRelax;
+      const spHp = Math.abs(sp - a.spLp);
+      const relax = Math.max(0, 1 - spHp / relaxThreshold);
+      if (this.airmodeActive) {
+        a.i += err * g.ki * dt * relax;
+        const iLim = g.limit * 0.35;
+        if (a.i > iLim) a.i = iLim;
+        else if (a.i < -iLim) a.i = -iLim;
+      } else {
+        a.i = 0;
+      }
+
+      // D on measurement, low-passed
+      const gDot = (rate - a.prevGyro) / dt;
+      a.prevGyro = rate;
+      a.dFilt += (gDot - a.dFilt) * kD;
+
+      let sum = g.kp * err + a.i - g.kd * a.dFilt + g.kff * a.ffFilt;
+      if (sum > g.limit) sum = g.limit;
+      else if (sum < -g.limit) sum = -g.limit;
+      u[k] = sum;
+    }
+    this.setpoint.roll = this.axes[0].sp2 / DEG;
+    this.setpoint.pitch = this.axes[1].sp2 / DEG;
+    this.setpoint.yaw = this.axes[2].sp2 / DEG;
+
+    // ----- mixer
+    const n = this.params.motors.length;
+    let mixMin = Infinity;
+    let mixMax = -Infinity;
+    const mix = MIX_SCRATCH;
+    // Before airmode engages, authority scales with throttle so nothing winds up on the ground.
+    const authority = this.airmodeActive ? 1 : Math.min(1, thr / 0.2);
+    for (let i = 0; i < n; i++) {
+      const m =
+        (u[0]! * this.mixRoll[i]! + u[1]! * this.mixPitch[i]! + u[2]! * this.mixYaw[i]!) * authority;
+      mix[i] = m;
+      if (m < mixMin) mixMin = m;
+      if (m > mixMax) mixMax = m;
+    }
+    const range = mixMax - mixMin;
+    let t = thr;
+    let sat = false;
+    if (range > 1) {
+      const s = 1 / range;
+      for (let i = 0; i < n; i++) mix[i] = mix[i]! * s;
+      mixMin *= s;
+      mixMax *= s;
+      t = -mixMin;
+      sat = true;
+    } else if (this.airmodeActive) {
+      if (t < -mixMin) t = -mixMin;
+      else if (t > 1 - mixMax) t = 1 - mixMax;
+    }
+    const idle = this.params.idle;
+    for (let i = 0; i < n; i++) {
+      let c = t + mix[i]!;
+      if (c < 0) {
+        c = 0;
+        sat = true;
+      } else if (c > 1) {
+        c = 1;
+        sat = true;
+      }
+      out[i] = idle + (1 - idle) * c;
+    }
+    this.saturated = sat;
+    return out;
+  }
+}
+
+const MIX_SCRATCH: number[] = [0, 0, 0, 0];
