@@ -13,6 +13,8 @@ export interface Settings {
   /** 0 flat image .. 1 strong fisheye. */
   fisheye: number;
   quality: QualityName;
+  /** Lower the quality automatically when the frame rate is too low to train on. Off once the pilot picks a quality. */
+  autoQuality: boolean;
   /** Airframe used in free flight: a key of QUAD_PRESETS. */
   quad: string;
   sky: string;
@@ -33,7 +35,8 @@ export const DEFAULT_SETTINGS: Settings = {
   cameraTilt: 20,
   fov: 120,
   fisheye: 0.6,
-  quality: 'high',
+  quality: 'medium',
+  autoQuality: true,
   quad: 'freestyle5',
   sky: 'afternoon',
   volume: 0.6,
@@ -67,7 +70,7 @@ export function loadSettings(store: Pick<Storage, 'getItem'>): Settings {
     const r = saved.rates;
     if (r && (r.type === 'actual' || r.type === 'betaflight') && r.roll && r.pitch && r.yaw) out.rates = cloneRates(r);
     else out.rates = cloneRates(DEFAULT_SETTINGS.rates);
-    if (!['low', 'medium', 'high'].includes(out.quality)) out.quality = 'high';
+    if (!['low', 'medium', 'high'].includes(out.quality)) out.quality = 'medium';
   } catch {
     /* corrupt or blocked storage: fall back to defaults */
   }

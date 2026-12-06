@@ -42,10 +42,10 @@ export const SKY_PRESETS: Record<string, SkyPreset> = {
     cloudCoverage: 0.36,
     cloudDensity: 0.42,
     sunColor: 0xfff1dc,
-    sunIntensity: 3.4,
-    envIntensity: 0.9,
-    exposure: 0.42,
-    fogDensity: 0.00042,
+    sunIntensity: 5.6,
+    envIntensity: 0.55,
+    exposure: 0.4,
+    fogDensity: 0.0002,
     fog: 0x9fb8d0,
   },
   golden: {
@@ -59,10 +59,10 @@ export const SKY_PRESETS: Record<string, SkyPreset> = {
     cloudCoverage: 0.42,
     cloudDensity: 0.5,
     sunColor: 0xffc890,
-    sunIntensity: 2.6,
-    envIntensity: 1.0,
+    sunIntensity: 4.4,
+    envIntensity: 0.7,
     exposure: 0.46,
-    fogDensity: 0.0006,
+    fogDensity: 0.00032,
     fog: 0xc9a98a,
   },
   overcast: {
@@ -79,7 +79,7 @@ export const SKY_PRESETS: Record<string, SkyPreset> = {
     sunIntensity: 0.9,
     envIntensity: 1.25,
     exposure: 0.5,
-    fogDensity: 0.0009,
+    fogDensity: 0.0005,
     fog: 0xa9b3bc,
   },
 };
@@ -114,7 +114,7 @@ export class Environment {
     scene.add(this.sun);
     scene.add(this.sun.target);
 
-    this.fill = new THREE.HemisphereLight(0xbfd4ff, 0x4a4433, 0.25);
+    this.fill = new THREE.HemisphereLight(0xbfd4ff, 0x4a4433, 0.12);
     scene.add(this.fill);
 
     scene.fog = new THREE.FogExp2(0x9fb8d0, 0.0004);

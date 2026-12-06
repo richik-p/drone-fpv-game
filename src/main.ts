@@ -703,6 +703,13 @@ class Game {
 
     if (this.fps < 50) this.lowFpsTime += dt;
     else this.lowFpsTime = Math.max(0, this.lowFpsTime - dt * 2);
+    // A low frame rate teaches the wrong timing, so trade detail for speed unless the pilot chose a quality.
+    if (this.lowFpsTime > 4 && this.settings.autoQuality && this.settings.quality !== 'low') {
+      this.settings.quality = this.settings.quality === 'high' ? 'medium' : 'low';
+      this.lowFpsTime = 0;
+      this.applySettings(true);
+      this.say(`Graphics lowered to ${this.settings.quality} to keep the frame rate up`, 'warn', 4);
+    }
   }
 
   /** Is the ground between the pilot and the quad? Checked a few times a second. */

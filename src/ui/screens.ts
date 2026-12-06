@@ -525,7 +525,7 @@ export function settingsScreen(settings: Settings, a: { changed(): void; close()
             h('legend', null, 'Graphics and sound'),
             selectField(
               'Quality',
-              'Frame rate matters more than detail. If the counter in flight is under 60, go lower.',
+              'Frame rate matters more than detail. If the counter in flight is under 60, go lower. High needs a dedicated graphics card.',
               [
                 ['low', 'Low'],
                 ['medium', 'Medium'],
@@ -534,6 +534,7 @@ export function settingsScreen(settings: Settings, a: { changed(): void; close()
               settings.quality,
               (v) => {
                 settings.quality = v as Settings['quality'];
+                settings.autoQuality = false;
                 ch();
               },
             ),

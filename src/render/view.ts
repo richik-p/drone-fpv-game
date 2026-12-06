@@ -10,16 +10,20 @@ import type { WindConfig, World } from '../sim/world';
 import type { ResolvedLayout } from '../training/types';
 import { CourseView, type CourseState } from './course';
 import { Environment, SKY_PRESETS } from './environment';
+import { Grass } from './grass';
 import { lensModel, PostChain, projectThroughLens, type LensModel } from './post';
 import { QuadModel } from './quadModel';
-import { Structures, Trees, Windsock } from './scenery';
+import { Structures, Windsock } from './scenery';
 import { Terrain } from './terrain';
+import { Trees } from './vegetation';
 
 export type ViewMode = 'fpv' | 'chase' | 'los';
 export type QualityName = 'low' | 'medium' | 'high';
 
 interface Quality {
   maxPixelRatio: number;
+  /** Most pixels the canvas may have. Frame rate matters more than sharpness in a trainer. */
+  maxPixels: number;
   shadowMap: number;
   shadowRange: number;
   bloom: boolean;
@@ -28,12 +32,14 @@ interface Quality {
   supersample: number;
   treeLod: number;
   chromatic: number;
+  /** Fraction of the grass blades drawn (0 = none). */
+  grass: number;
 }
 
 const QUALITY: Record<QualityName, Quality> = {
-  low: { maxPixelRatio: 1, shadowMap: 1024, shadowRange: 45, bloom: false, samples: 0, supersample: 1, treeLod: 150, chromatic: 0 },
-  medium: { maxPixelRatio: 1.25, shadowMap: 2048, shadowRange: 70, bloom: true, samples: 2, supersample: 1.25, treeLod: 280, chromatic: 0.001 },
-  high: { maxPixelRatio: 2, shadowMap: 4096, shadowRange: 95, bloom: true, samples: 4, supersample: 1.5, treeLod: 440, chromatic: 0.0014 },
+  low: { maxPixelRatio: 1, maxPixels: 1.3e6, shadowMap: 1024, shadowRange: 45, bloom: false, samples: 0, supersample: 1, treeLod: 110, chromatic: 0, grass: 0 },
+  medium: { maxPixelRatio: 1.5, maxPixels: 2.2e6, shadowMap: 2048, shadowRange: 70, bloom: true, samples: 2, supersample: 1.2, treeLod: 190, chromatic: 0.001, grass: 0.45 },
+  high: { maxPixelRatio: 2, maxPixels: 3.8e6, shadowMap: 4096, shadowRange: 95, bloom: true, samples: 4, supersample: 1.4, treeLod: 300, chromatic: 0.0014, grass: 1 },
 };
 
 export interface CameraSettings {
@@ -77,6 +83,7 @@ export class GameView {
 
   private readonly terrain: Terrain;
   private readonly trees: Trees;
+  private readonly grass: Grass;
   private readonly windsock: Windsock;
   private readonly course = new CourseView();
   private quad: QuadModel;
@@ -107,6 +114,8 @@ export class GameView {
     this.scene.add(this.terrain.group);
     this.trees = new Trees(scenery.trees, world.size);
     this.scene.add(this.trees.group);
+    this.grass = new Grass(world, this.terrain.detail, 130000);
+    this.scene.add(this.grass.mesh);
     this.scene.add(new Structures(scenery).group);
     this.windsock = new Windsock(scenery.windsock);
     this.scene.add(this.windsock.group);
@@ -128,6 +137,7 @@ export class GameView {
     this.quality = QUALITY[name];
     this.env.setShadowQuality(this.quality.shadowMap, this.quality.shadowRange);
     this.trees.setLodDistance(this.quality.treeLod);
+    this.grass.setDensity(this.quality.grass);
     this.post.setOptions({ bloom: this.quality.bloom, samples: this.quality.samples });
     this.resize(this.width, this.height);
   }
@@ -159,6 +169,7 @@ export class GameView {
 
   setLayout(layout: ResolvedLayout | null, guides: boolean): void {
     this.course.build(layout, guides);
+    this.grass.setClearings(layout ? layout.pads : []);
     if (layout) {
       // The pilot stands a few steps behind the launch pad, facing it.
       const h = layout.spawn.heading;
@@ -173,10 +184,16 @@ export class GameView {
   resize(width: number, height: number): void {
     this.width = Math.max(1, width);
     this.height = Math.max(1, height);
-    const pr = Math.min(window.devicePixelRatio || 1, this.quality.maxPixelRatio);
-    this.renderer.setPixelRatio(pr);
+    this.renderer.setPixelRatio(this.pixelRatio());
     this.renderer.setSize(this.width, this.height, false);
     this.updateLens();
+  }
+
+  /** Device pixel ratio, limited by the quality setting and its pixel budget. */
+  private pixelRatio(): number {
+    const q = this.quality;
+    const fit = Math.sqrt(q.maxPixels / (this.width * this.height));
+    return Math.max(0.5, Math.min(window.devicePixelRatio || 1, q.maxPixelRatio, fit));
   }
 
   private updateLens(): void {
@@ -191,9 +208,10 @@ export class GameView {
     this.camera.aspect = aspect;
     this.camera.fov = this.lens.renderVFov;
     this.camera.updateProjectionMatrix();
-    const pr = Math.min(window.devicePixelRatio || 1, this.quality.maxPixelRatio);
+    // The lens remap magnifies the middle of the image, so the scene is drawn a
+    // little larger than the canvas to keep the middle sharp.
     const scale = Math.min(this.quality.supersample, Math.max(1, this.lens.centreMagnification));
-    this.post.setSize(this.width, this.height, pr, scale);
+    this.post.setSize(this.width, this.height, this.pixelRatio(), scale);
   }
 
   render(f: FrameState): void {
@@ -238,7 +256,8 @@ export class GameView {
 
     this.env.follow(f.pos, f.time);
     this.terrain.update(f.time);
-    this.trees.update(cam.position);
+    this.trees.update(cam.position, f.time, f.wind);
+    this.grass.update(cam.position, f.time, f.wind);
     this.windsock.update(f.wind, f.time);
     this.course.update(f.course ?? NO_COURSE, f.time);
 

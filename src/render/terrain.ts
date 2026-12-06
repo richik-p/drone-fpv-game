@@ -78,14 +78,86 @@ function detailTexture(): THREE.DataTexture {
   return tex;
 }
 
+/**
+ * What covers the ground at a point: its colour, and how much grass, rock and
+ * shore there is. Shared by the terrain's pixel shader and the grass blades'
+ * vertex shader, so blades only grow where the ground is painted as grass and
+ * take their colour from it.
+ *
+ * Needs `uDetail`, `uWater`, `uField` and a `COVER_TEX(uv)` macro in scope.
+ */
+export const TERRAIN_COVER_GLSL = /* glsl */ `
+  struct Cover {
+    vec3 color;
+    float grass;
+    float field;
+    float rock;
+    float shore;
+  };
+  Cover terrainCover(vec2 p, float height, float slope) {
+    vec3 dM = COVER_TEX(p * 0.041 + 0.37).rgb;
+    vec3 dF = COVER_TEX(p * 0.0057 + 0.11).rgb;
+    float r = length(p);
+
+    vec3 lush = vec3(0.070, 0.135, 0.030);
+    vec3 dry = vec3(0.165, 0.180, 0.055);
+    vec3 mown = vec3(0.085, 0.175, 0.040);
+    vec3 dirt = vec3(0.150, 0.110, 0.070);
+    vec3 rock = vec3(0.205, 0.200, 0.190);
+    vec3 sand = vec3(0.360, 0.310, 0.210);
+
+    float macro = dF.g * 0.6 + dM.g * 0.4;
+    vec3 col = mix(lush, dry, smoothstep(0.34, 0.68, macro));
+
+    // The flying field: mown in stripes, with a worn patch in the middle.
+    float field = 1.0 - smoothstep(uField * 0.70, uField * 0.78, r + (dM.g - 0.5) * 9.0);
+    float stripe = smoothstep(0.38, 0.62, 0.5 + 0.5 * sin(p.x * 0.5236));
+    vec3 mownCol = mown * mix(0.84, 1.12, stripe) * mix(0.9, 1.1, dM.r);
+    col = mix(col, mownCol, field);
+    float worn = (1.0 - smoothstep(4.0, 15.0, r + (dM.b - 0.5) * 8.0)) * 0.55;
+    col = mix(col, dirt * 1.15, worn);
+
+    // Bare earth where the noise says so, away from the field.
+    float bare = smoothstep(0.60, 0.80, dM.r * 0.55 + dF.b * 0.45) * (1.0 - field);
+    col = mix(col, dirt, bare * 0.65);
+
+    // Rock on steep ground.
+    float tRockLocal = smoothstep(0.30, 0.52, slope + (dM.b - 0.5) * 0.22);
+    col = mix(col, rock * mix(0.72, 1.18, dM.r), tRockLocal);
+
+    // Thin, pale cover high up.
+    float alt = smoothstep(60.0, 120.0, height + (dF.r - 0.5) * 34.0);
+    col = mix(col, mix(dry, rock, 0.45), alt * 0.6);
+
+    // Shoreline sand, darkening under water.
+    float tShoreLocal = 1.0 - smoothstep(uWater + 0.25, uWater + 1.7, height + (dM.g - 0.5) * 0.9);
+    col = mix(col, sand, tShoreLocal);
+    float under = 1.0 - smoothstep(uWater - 2.8, uWater + 0.05, height);
+    col *= mix(1.0, 0.30, under);
+
+    Cover c;
+    c.color = col;
+    c.field = field;
+    c.rock = tRockLocal;
+    c.shore = tShoreLocal;
+    c.grass = (1.0 - worn * 1.6) * (1.0 - bare) * (1.0 - tRockLocal) * (1.0 - tShoreLocal) * (1.0 - alt * 0.5);
+    c.grass = clamp(c.grass, 0.0, 1.0);
+    return c;
+  }
+`;
+
 export class Terrain {
   readonly group = new THREE.Group();
   readonly ground: THREE.Mesh;
   readonly water: THREE.Mesh;
+  /** Tiling noise the ground colour is built from; the grass shader reads it too. */
+  readonly detail: THREE.DataTexture;
   private readonly waterNormal: THREE.Texture;
+  private readonly waterTime = { value: 0 };
 
   constructor(world: World) {
     const detail = detailTexture();
+    this.detail = detail;
     this.ground = new THREE.Mesh(buildGroundGeometry(world), groundMaterial(detail));
     this.ground.receiveShadow = true;
     this.ground.castShadow = false;
@@ -95,17 +167,38 @@ export class Terrain {
     this.waterNormal = waterNormalTexture();
     this.waterNormal.repeat.set(260, 260);
     const waterMat = new THREE.MeshPhysicalMaterial({
-      color: 0x0b2a30,
-      roughness: 0.07,
+      color: 0x0f3338,
+      roughness: 0.1,
       metalness: 0,
       ior: 1.33,
       reflectivity: 0.6,
       transparent: true,
       opacity: 0.9,
       normalMap: this.waterNormal,
-      normalScale: new THREE.Vector2(0.35, 0.35),
+      normalScale: new THREE.Vector2(0.24, 0.24),
       envMapIntensity: 1.25,
     });
+    // One ripple texture at one scale shows its repeat from the air. Blend a
+    // second, larger copy drifting another way, and let both fade with distance.
+    waterMat.onBeforeCompile = (shader) => {
+      shader.uniforms.uWaterTime = this.waterTime;
+      shader.fragmentShader = shader.fragmentShader
+        .replace('#include <common>', '#include <common>\nuniform float uWaterTime;')
+        .replace(
+          '#include <normal_fragment_maps>',
+          THREE.ShaderChunk.normal_fragment_maps.replace(
+            'vec3 mapN = texture2D( normalMap, vNormalMapUv ).xyz * 2.0 - 1.0;',
+            `vec3 mapN = texture2D( normalMap, vNormalMapUv ).xyz * 2.0 - 1.0;
+            {
+              vec3 wide = texture2D( normalMap, vNormalMapUv * 0.19 + vec2( 0.31 - uWaterTime * 0.004, 0.17 + uWaterTime * 0.0027 ) ).xyz * 2.0 - 1.0;
+              float wd = length( vViewPosition );
+              float nearK = 1.0 - smoothstep( 30.0, 220.0, wd );
+              float farK = 1.0 - smoothstep( 250.0, 1400.0, wd );
+              mapN = normalize( vec3( mapN.xy * nearK + wide.xy * 0.9 * farK, 1.0 ) );
+            }`,
+          ),
+        );
+    };
     this.water = new THREE.Mesh(new THREE.PlaneGeometry(world.size * 1.02, world.size * 1.02), waterMat);
     this.water.rotation.x = -Math.PI / 2;
     this.water.position.y = WATER_LEVEL;
@@ -118,6 +211,7 @@ export class Terrain {
 
   update(time: number): void {
     this.waterNormal.offset.set(time * 0.006, time * 0.0035);
+    this.waterTime.value = time;
   }
 }
 
@@ -206,7 +300,9 @@ function groundMaterial(detail: THREE.Texture): THREE.MeshStandardMaterial {
         uniform float uWater;
         uniform float uField;
         float tRock = 0.0;
-        float tShore = 0.0;`,
+        float tShore = 0.0;
+        #define COVER_TEX(uv) texture2D(uDetail, uv)
+        ${TERRAIN_COVER_GLSL}`,
       )
       .replace(
         '#include <map_fragment>',
@@ -216,45 +312,11 @@ function groundMaterial(detail: THREE.Texture): THREE.MeshStandardMaterial {
           float viewDist = length(vViewPosition);
           vec3 dN = texture2D(uDetail, p * 0.37).rgb;
           vec3 dM = texture2D(uDetail, p * 0.041 + 0.37).rgb;
-          vec3 dF = texture2D(uDetail, p * 0.0057 + 0.11).rgb;
           float slope = 1.0 - clamp(normalize(vTerrainNormal).y, 0.0, 1.0);
-          float r = length(p);
-
-          vec3 lush = vec3(0.070, 0.135, 0.030);
-          vec3 dry = vec3(0.165, 0.180, 0.055);
-          vec3 mown = vec3(0.085, 0.175, 0.040);
-          vec3 dirt = vec3(0.150, 0.110, 0.070);
-          vec3 rock = vec3(0.205, 0.200, 0.190);
-          vec3 sand = vec3(0.360, 0.310, 0.210);
-
-          float macro = dF.g * 0.6 + dM.g * 0.4;
-          vec3 col = mix(lush, dry, smoothstep(0.34, 0.68, macro));
-
-          // The flying field: mown in stripes, with a worn patch by the pads.
-          float field = 1.0 - smoothstep(uField * 0.70, uField * 0.78, r + (dM.g - 0.5) * 9.0);
-          float stripe = smoothstep(0.38, 0.62, 0.5 + 0.5 * sin(p.x * 0.5236));
-          vec3 mownCol = mown * mix(0.84, 1.12, stripe) * mix(0.9, 1.1, dM.r);
-          col = mix(col, mownCol, field);
-          float worn = (1.0 - smoothstep(4.0, 15.0, r + (dM.b - 0.5) * 8.0)) * 0.55;
-          col = mix(col, dirt * 1.15, worn);
-
-          // Bare earth where the noise says so, away from the field.
-          float bare = smoothstep(0.60, 0.80, dM.r * 0.55 + dF.b * 0.45) * (1.0 - field);
-          col = mix(col, dirt, bare * 0.65);
-
-          // Rock on steep ground.
-          tRock = smoothstep(0.30, 0.52, slope + (dM.b - 0.5) * 0.22);
-          col = mix(col, rock * mix(0.72, 1.18, dM.r), tRock);
-
-          // Thin, pale cover high up.
-          float alt = smoothstep(60.0, 120.0, vTerrainPos.y + (dF.r - 0.5) * 34.0);
-          col = mix(col, mix(dry, rock, 0.45), alt * 0.6);
-
-          // Shoreline sand, darkening under water.
-          tShore = 1.0 - smoothstep(uWater + 0.25, uWater + 1.7, vTerrainPos.y + (dM.g - 0.5) * 0.9);
-          col = mix(col, sand, tShore);
-          float under = 1.0 - smoothstep(uWater - 2.8, uWater + 0.05, vTerrainPos.y);
-          col *= mix(1.0, 0.30, under);
+          Cover cv = terrainCover(p, vTerrainPos.y, slope);
+          vec3 col = cv.color;
+          tRock = cv.rock;
+          tShore = cv.shore;
 
           // Fine and medium grain, faded with distance so it never shimmers.
           float fine = mix(dN.r, 0.5, smoothstep(30.0, 150.0, viewDist));
@@ -277,44 +339,47 @@ function groundMaterial(detail: THREE.Texture): THREE.MeshStandardMaterial {
 }
 
 /**
- * Low hills beyond the playable square, so the horizon is never a hard edge.
- * Vertex-coloured, lit by the same sun, and mostly hidden in haze.
+ * The mountains beyond the playable square. Far enough away that nobody can
+ * fly to them, close enough to give the horizon a shape the pilot can steer by.
+ *
+ * Built as a ring of ridged noise, shaded by height and steepness: forest low
+ * down, alpine grass above it, bare rock on the steep faces and snow on top.
  */
 function buildHorizonRing(world: World): THREE.Mesh {
-  const segs = 220;
-  const rows = 9;
+  const segs = 900;
+  const rows = 60;
   const r0 = world.size * 0.47;
-  const r1 = 7200;
-  const pos: number[] = [];
-  const col: number[] = [];
-  const idx: number[] = [];
-  const c = new THREE.Color();
+  const r1 = 10500;
+  const w = segs + 1;
+  const pos = new Float32Array(w * (rows + 1) * 3);
   for (let j = 0; j <= rows; j++) {
     const t = j / rows;
-    const r = r0 + (r1 - r0) * Math.pow(t, 1.7);
+    const r = r0 + (r1 - r0) * Math.pow(t, 1.2);
+    // Foothills out to about 2.5 km, the main range around 5 km, then a drop out of sight.
+    const foot = smoothstep01((r - r0) / 900) * (1 - smoothstep01((r - 2200) / 1800));
+    const range = smoothstep01((r - 2300) / 2300) * (1 - smoothstep01((r - 6800) / 2600));
     for (let i = 0; i <= segs; i++) {
       const a = (i / segs) * Math.PI * 2;
-      const x = Math.cos(a) * r;
-      const z = Math.sin(a) * r;
-      // Periodic in angle: sample noise on a circle.
-      const nx = Math.cos(a) * 3.1 + t * 2.3;
-      const nz = Math.sin(a) * 3.1 - t * 1.7;
-      const ridge = 1 - Math.abs(fbm(nx * 1.9, nz * 1.9, 71, 4));
-      const roll = fbm(nx * 0.8 + 5, nz * 0.8, 73, 3) * 0.5 + 0.5;
-      const rise = Math.sin(Math.min(1, t * 1.25) * Math.PI);
-      let y = -30 + rise * (120 + ridge * ridge * 520 * roll + roll * 180);
+      const ca = Math.cos(a);
+      const sa = Math.sin(a);
+      // Sample noise on a circle so the ring closes on itself.
+      const nx = ca * (2.2 + t * 7.5);
+      const nz = sa * (2.2 + t * 7.5);
+      const warp = fbm(nx * 0.9 + 3.1, nz * 0.9 - 1.7, 61, 3) * 0.3;
+      const ridge = 1 - Math.abs(fbm(nx * 0.95 + warp, nz * 0.95 - warp, 71, 6));
+      const massif = fbm(nx * 0.33 + 5, nz * 0.33, 73, 3) * 0.5 + 0.5;
+      const crag = fbm(nx * 5.5, nz * 5.5, 77, 4);
+      const peak = Math.pow(ridge, 2.2) * (0.3 + 0.9 * massif);
+      let y = -20 + foot * (60 + 120 * massif + 40 * crag) + range * (160 + 240 * massif + 620 * peak + 45 * crag * (0.3 + peak));
       if (j === 0) y = -30;
-      if (j === rows) y = -60;
-      pos.push(x, y, z);
-      const green = 0.5 + 0.5 * fbm(nx * 4, nz * 4, 79, 2);
-      c.setRGB(0.05 + 0.03 * green, 0.085 + 0.05 * green, 0.045 + 0.02 * green);
-      // Bare rock toward the tops.
-      const bare = Math.max(0, Math.min(1, (y - 380) / 260));
-      c.lerp(ROCK, bare * 0.8);
-      col.push(c.r, c.g, c.b);
+      if (j === rows) y = -200;
+      const k = (j * w + i) * 3;
+      pos[k] = ca * r;
+      pos[k + 1] = y;
+      pos[k + 2] = sa * r;
     }
   }
-  const w = segs + 1;
+  const idx: number[] = [];
   for (let j = 0; j < rows; j++) {
     for (let i = 0; i < segs; i++) {
       const a = j * w + i;
@@ -325,17 +390,47 @@ function buildHorizonRing(world: World): THREE.Mesh {
     }
   }
   const geo = new THREE.BufferGeometry();
-  geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-  geo.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+  geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
   geo.setIndex(idx);
   geo.computeVertexNormals();
+
+  // Colour from height and steepness.
+  const nor = geo.getAttribute('normal');
+  const col = new Float32Array(w * (rows + 1) * 3);
+  const c = new THREE.Color();
+  for (let k = 0; k < w * (rows + 1); k++) {
+    const x = pos[k * 3]!;
+    const y = pos[k * 3 + 1]!;
+    const z = pos[k * 3 + 2]!;
+    const steep = 1 - Math.abs(nor.getY(k));
+    const n = fbm(x / 240, z / 240, 83, 3) * 0.5 + 0.5;
+    const n2 = fbm(x / 60, z / 60, 85, 2) * 0.5 + 0.5;
+    c.copy(FOREST).lerp(FOREST_LIGHT, n);
+    c.lerp(ALPINE, smoothstep01((y - 330 - n * 120) / 160));
+    c.lerp(ROCK, Math.max(smoothstep01((y - 520 - n * 110) / 170), smoothstep01((steep - 0.34) / 0.2)));
+    c.multiplyScalar(0.8 + 0.4 * n2);
+    c.lerp(SNOW, smoothstep01((y - 690 - n * 120) / 100) * (1 - smoothstep01((steep - 0.6) / 0.2)));
+    col[k * 3] = c.r;
+    col[k * 3 + 1] = c.g;
+    col[k * 3 + 2] = c.b;
+  }
+  geo.setAttribute('color', new THREE.BufferAttribute(col, 3));
   const mesh = new THREE.Mesh(
     geo,
-    new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1, metalness: 0, side: THREE.DoubleSide, envMapIntensity: 0.5 }),
+    new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.96, metalness: 0, side: THREE.DoubleSide, envMapIntensity: 0.6 }),
   );
   mesh.matrixAutoUpdate = false;
   mesh.frustumCulled = false;
   return mesh;
 }
 
-const ROCK = new THREE.Color(0.2, 0.2, 0.2);
+function smoothstep01(x: number): number {
+  const t = Math.max(0, Math.min(1, x));
+  return t * t * (3 - 2 * t);
+}
+
+const FOREST = new THREE.Color(0.028, 0.06, 0.03);
+const FOREST_LIGHT = new THREE.Color(0.05, 0.095, 0.035);
+const ALPINE = new THREE.Color(0.14, 0.16, 0.07);
+const ROCK = new THREE.Color(0.2, 0.19, 0.18);
+const SNOW = new THREE.Color(0.86, 0.88, 0.92);

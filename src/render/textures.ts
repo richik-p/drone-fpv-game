@@ -194,37 +194,57 @@ export function surfaceMaterial(s: Surface): THREE.MeshStandardMaterial {
   return m;
 }
 
-/** Tiling water normal map built from summed sine ripples. */
+/**
+ * Tiling water normal map. The height field is periodic value noise in several
+ * octaves (not a few sine waves, which show up as a woven pattern from the
+ * air); normals come from its slope.
+ */
 export function waterNormalTexture(): THREE.Texture {
   const size = 256;
-  const [c, g] = canvas(size);
-  const img = g.createImageData(size, size);
   const r = rng(77);
-  const waves: { kx: number; ky: number; a: number; p: number }[] = [];
-  for (let i = 0; i < 14; i++) {
-    const kx = Math.round((r() - 0.5) * 16);
-    const ky = Math.round((r() - 0.5) * 16);
-    waves.push({ kx, ky, a: 0.6 / (1 + Math.hypot(kx, ky) * 0.35), p: r() * 6.283 });
-  }
-  const k = (Math.PI * 2) / size;
+  const octaves = [5, 9, 17, 33, 61].map((period, o) => {
+    const g = new Float32Array(period * period);
+    for (let i = 0; i < g.length; i++) g[i] = r();
+    return { period, g, amp: 1 / Math.pow(1.75, o) };
+  });
+  const height = new Float32Array(size * size);
   for (let y = 0; y < size; y++) {
     for (let x = 0; x < size; x++) {
-      let dx = 0;
-      let dy = 0;
-      for (const w of waves) {
-        const ph = (w.kx * x + w.ky * y) * k + w.p;
-        const cs = Math.cos(ph) * w.a;
-        dx += cs * w.kx;
-        dy += cs * w.ky;
+      let h = 0;
+      for (const { period, g, amp } of octaves) {
+        const fx = (x / size) * period;
+        const fy = (y / size) * period;
+        const ix = Math.floor(fx);
+        const iy = Math.floor(fy);
+        let tx = fx - ix;
+        let ty = fy - iy;
+        tx = tx * tx * (3 - 2 * tx);
+        ty = ty * ty * (3 - 2 * ty);
+        const x0 = ix % period;
+        const y0 = iy % period;
+        const x1 = (x0 + 1) % period;
+        const y1 = (y0 + 1) % period;
+        const a = g[y0 * period + x0]!;
+        const b = g[y0 * period + x1]!;
+        const c2 = g[y1 * period + x0]!;
+        const d = g[y1 * period + x1]!;
+        h += (a + (b - a) * tx + (c2 - a) * ty + (a - b - c2 + d) * tx * ty) * amp;
       }
-      const nx = -dx * 0.06;
-      const ny = -dy * 0.06;
-      const nz = 1;
-      const l = Math.hypot(nx, ny, nz);
+      height[y * size + x] = h;
+    }
+  }
+  const [c, g] = canvas(size);
+  const img = g.createImageData(size, size);
+  const at = (x: number, y: number): number => height[((y + size) % size) * size + ((x + size) % size)]!;
+  for (let y = 0; y < size; y++) {
+    for (let x = 0; x < size; x++) {
+      const nx = -(at(x + 1, y) - at(x - 1, y)) * 5.5;
+      const ny = -(at(x, y + 1) - at(x, y - 1)) * 5.5;
+      const l = Math.hypot(nx, ny, 1);
       const i = (y * size + x) * 4;
       img.data[i] = (nx / l) * 127 + 128;
       img.data[i + 1] = (ny / l) * 127 + 128;
-      img.data[i + 2] = (nz / l) * 127 + 128;
+      img.data[i + 2] = (1 / l) * 127 + 128;
       img.data[i + 3] = 255;
     }
   }
