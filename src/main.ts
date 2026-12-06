@@ -417,6 +417,7 @@ class Game {
     this.audio.setVolume(s.volume);
     this.audio.setMuted(!s.sound);
     if (this.flightActive && !this.lessonRates) this.quad.fc.config.rates = s.rates;
+    if (this.flightActive) this.quad.fc.config.throttleLimit = s.throttleLimit / 100;
     if (save) saveSettings(this.store, s);
   }
 
@@ -435,7 +436,12 @@ class Game {
     const key = QUAD_PRESETS[o.quad] ? o.quad : 'freestyle5';
     const params: QuadParams = QUAD_PRESETS[key]!;
     this.quadKey = key;
-    this.quad = new Quad(params, { rates: o.rates, mode: o.mode, acroTrainerLimit: o.mode === 'acro' ? o.trainer : 0 });
+    this.quad = new Quad(params, {
+      rates: o.rates,
+      mode: o.mode,
+      acroTrainerLimit: o.mode === 'acro' ? o.trainer : 0,
+      throttleLimit: this.settings.throttleLimit / 100,
+    });
     if (key !== this.viewQuadKey) {
       this.viewQuadKey = key;
       this.view.setQuad(params);

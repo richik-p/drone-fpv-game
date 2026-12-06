@@ -20,6 +20,7 @@ export class MotorAudio {
   private windGain: GainNode | null = null;
   private volume = 0.6;
   private muted = false;
+  private failed = false;
 
   get running(): boolean {
     return this.ctx !== null && this.ctx.state === 'running';
@@ -28,12 +29,20 @@ export class MotorAudio {
   /** Must be called from a click or key press: browsers block audio before one. */
   start(): void {
     if (this.ctx) {
-      void this.ctx.resume();
+      // A refusal (an embedded page without sound permission, say) just leaves the game silent.
+      void this.ctx.resume().catch(() => undefined);
       return;
     }
+    if (this.failed) return;
     const Ctor = window.AudioContext ?? (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
     if (!Ctor) return;
-    const ctx = new Ctor();
+    let ctx: AudioContext;
+    try {
+      ctx = new Ctor();
+    } catch {
+      this.failed = true;
+      return;
+    }
     this.ctx = ctx;
     const master = ctx.createGain();
     master.gain.value = this.muted ? 0 : this.volume;

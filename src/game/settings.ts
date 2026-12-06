@@ -6,6 +6,8 @@ import type { QualityName } from '../render/view';
 
 export interface Settings {
   rates: RatesProfile;
+  /** Cap on full throttle (percent), like Betaflight's throttle limit. */
+  throttleLimit: number;
   /** FPV camera uptilt (deg). */
   cameraTilt: number;
   /** Horizontal field of view (deg). */
@@ -32,6 +34,7 @@ export interface Settings {
 
 export const DEFAULT_SETTINGS: Settings = {
   rates: DEFAULT_RATES,
+  throttleLimit: 100,
   cameraTilt: 20,
   fov: 120,
   fisheye: 0.6,
@@ -71,6 +74,7 @@ export function loadSettings(store: Pick<Storage, 'getItem'>): Settings {
     if (r && (r.type === 'actual' || r.type === 'betaflight') && r.roll && r.pitch && r.yaw) out.rates = cloneRates(r);
     else out.rates = cloneRates(DEFAULT_SETTINGS.rates);
     if (!['low', 'medium', 'high'].includes(out.quality)) out.quality = 'medium';
+    out.throttleLimit = Math.max(40, Math.min(100, out.throttleLimit));
   } catch {
     /* corrupt or blocked storage: fall back to defaults */
   }

@@ -26,7 +26,7 @@ const fs = require('fs');
     console.log(`${stamp()} ${name}: ${JSON.stringify(await state())}`);
   };
 
-  await page.goto('http://127.0.0.1:5173/', { waitUntil: 'load', timeout: 120000 });
+  await page.goto((process.env.BASE_URL || 'http://127.0.0.1:5173/'), { waitUntil: 'load', timeout: 120000 });
   await page.waitForFunction(() => !!window.__sticktime, null, { timeout: 240000 });
   await page.waitForTimeout(4000);
   await shot('1-menu');

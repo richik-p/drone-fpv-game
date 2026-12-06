@@ -54,7 +54,7 @@ const fs = require('fs');
   };
   const REST = [0, 0, -1, 0, -1];
 
-  await page.goto('http://127.0.0.1:5173/', { waitUntil: 'load', timeout: 120000 });
+  await page.goto((process.env.BASE_URL || 'http://127.0.0.1:5173/'), { waitUntil: 'load', timeout: 120000 });
   await page.waitForFunction(() => !!window.__sticktime, null, { timeout: 240000 });
   await page.waitForTimeout(2500);
   console.log(`${stamp()} menu status: ${await page.evaluate(() => document.querySelector('.status')?.textContent)}`);

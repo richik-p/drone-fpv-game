@@ -483,7 +483,25 @@ export function settingsScreen(settings: Settings, a: { changed(): void; close()
       h(
         'div',
         { class: 'grid2' },
-        h('fieldset', null, h('legend', null, 'Rates'), ratesEditor(settings, ch)),
+        h(
+          'fieldset',
+          null,
+          h('legend', null, 'Rates and throttle'),
+          ratesEditor(settings, ch),
+          rangeField(
+            'Throttle limit',
+            'Caps full throttle, like the throttle limit in Betaflight. A lower limit tames a powerful quad while you learn; set it to what your quad uses.',
+            40,
+            100,
+            5,
+            settings.throttleLimit,
+            (v) => `${v}%`,
+            (v) => {
+              settings.throttleLimit = v;
+              ch();
+            },
+          ),
+        ),
         h(
           'div',
           { style: 'display:flex;flex-direction:column;gap:24px' },
@@ -491,11 +509,11 @@ export function settingsScreen(settings: Settings, a: { changed(): void; close()
             'fieldset',
             null,
             h('legend', null, 'FPV camera'),
-            rangeField('Camera tilt', 'Start at 10 to 15 degrees. More tilt means you must fly faster to see where you are going.', 0, 55, 1, settings.cameraTilt, (v) => `${v} deg`, (v) => {
+            rangeField('Camera tilt', 'Start at 10 to 15 degrees. More tilt means you must fly faster to see where you are going.', 0, 60, 1, settings.cameraTilt, (v) => `${v} deg`, (v) => {
               settings.cameraTilt = v;
               ch();
             }),
-            rangeField('Field of view', 'How wide the lens sees, side to side.', 90, 165, 1, settings.fov, (v) => `${v} deg`, (v) => {
+            rangeField('Field of view', 'How wide the lens sees, side to side.', 90, 170, 1, settings.fov, (v) => `${v} deg`, (v) => {
               settings.fov = v;
               ch();
             }),

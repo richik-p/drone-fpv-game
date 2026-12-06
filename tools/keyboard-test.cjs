@@ -24,7 +24,7 @@ const fs = require('fs');
   const quad = () => page.evaluate(() => window.__sticktime.debugQuad);
   const state = () => page.evaluate(() => window.__sticktime.debugState);
 
-  await page.goto('http://127.0.0.1:5173/', { waitUntil: 'load', timeout: 120000 });
+  await page.goto((process.env.BASE_URL || 'http://127.0.0.1:5173/'), { waitUntil: 'load', timeout: 120000 });
   await page.waitForFunction(() => !!window.__sticktime, null, { timeout: 240000 });
   await page.waitForTimeout(2000);
   await page.click('.nav .btn:has-text("Free flight")');

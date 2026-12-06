@@ -21,7 +21,7 @@ const fs = require('fs');
   });
   const t0 = Date.now();
   const stamp = () => `${((Date.now() - t0) / 1000).toFixed(1)}s`;
-  await page.goto('http://127.0.0.1:5173/', { waitUntil: 'load', timeout: 120000 });
+  await page.goto((process.env.BASE_URL || 'http://127.0.0.1:5173/'), { waitUntil: 'load', timeout: 120000 });
   await page.waitForFunction(() => !!window.__sticktime, null, { timeout: 240000 });
   await page.waitForTimeout(2500);
 
@@ -97,6 +97,18 @@ const fs = require('fs');
   await page.screenshot({ path: `${outDir}/m5-debrief.png` });
   const stored = await page.evaluate(() => localStorage.getItem('sticktime.progress.v1'));
   console.log('stored progress:', stored);
+  // ---- second attempt: stay on the pad and watch the ghost of the first run lift off
+  await page.evaluate(() => {
+    const g = window.__sticktime;
+    g.debugStart('first-hop');
+    g.debugSticks = { roll: 0, pitch: 0, yaw: 0, throttle: 0 };
+  });
+  await page.waitForTimeout(1500);
+  await page.evaluate(() => window.__sticktime.debugArm(true));
+  await page.keyboard.press('KeyC');
+  await page.waitForTimeout(9000);
+  await page.screenshot({ path: `${outDir}/m6-ghost.png` });
+  console.log(`${stamp()} ghost run: ${JSON.stringify(await page.evaluate(() => window.__sticktime.debugState))}`);
   console.log('--- console');
   for (const l of logs.filter((x) => !/ReadPixels|vite/.test(x)).slice(0, 40)) console.log(l);
   await browser.close();

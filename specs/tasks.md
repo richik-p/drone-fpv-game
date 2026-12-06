@@ -9,7 +9,7 @@ Last updated: 2026-12-06
 | | ID | Task | Serves | Done when |
 | --- | --- | --- | --- | --- |
 | [x] | T-1 | Deep research: skill transfer, existing sims, flight dynamics, tech stack, curriculum | all | Five note files in `research_notes/`, plus two verification passes (see log for what they could and could not check) |
-| [ ] | T-2 | Synthesize research into one cited report | all | Report in `reports/` |
+| [x] | T-2 | Synthesize research into one cited report | all | `reports/FPV drone training simulator design.md` |
 | [x] | T-3 | Write requirements, design and task specs | all | `specs/` has the three documents |
 | [x] | T-4 | Reconcile specs with research findings (close the open questions in design.md) | all | Open-questions list is empty or converted to decisions (D-10 to D-14) |
 
@@ -25,44 +25,44 @@ Last updated: 2026-12-06
 | [x] | T-10 | Rigid body, motors, thrust, drag | R-1, R-2 | Hover, TWR and top-speed tests pass |
 | [x] | T-11 | Prop wash, ground effect, wind | R-5 | Per-effect tests pass |
 | [x] | T-12 | World: terrain function, colliders, contact and crash rules | R-6 | Rest, landing and crash tests pass |
-| [x] | T-13 | Physics test suite | R-28 | `npm test` green (55 tests) |
+| [x] | T-13 | Physics test suite | R-28 | `npm test` green |
 
 ## Milestone 2 — Fly it
 
 | | ID | Task | Serves | Done when |
 | --- | --- | --- | --- | --- |
-| [~] | T-14 | Fixed-step game loop with render interpolation | R-1 | Frame-rate independence test (stepper and tests done; browser loop and interpolation not yet) |
-| [ ] | T-15 | Gamepad / RC input, mapping wizard, calibration, persistence | R-8, R-9, R-12 | Wizard completes with a synthetic gamepad in a browser test |
-| [ ] | T-16 | Keyboard virtual sticks | R-10 | Can take off and land from the keyboard |
-| [x] | T-17 | Arming logic and reset | R-11 | Arm refusal test |
-| [~] | T-18 | Scene: sky, sun, terrain, shadows, fog | R-20 | Screenshot review (sky and lighting written, not yet run in a browser) |
-| [ ] | T-19 | Vegetation, structures, gates, pads | R-20 | Screenshot review |
-| [ ] | T-20 | Quad model, FPV / chase / line-of-sight cameras | R-21, R-25 | View cycle works |
-| [ ] | T-21 | Post chain and FPV lens | R-21 | Distortion and noise toggles visible |
-| [ ] | T-22 | OSD | R-22 | All fields live |
-| [ ] | T-23 | Motor audio | R-23 | Pitch tracks RPM |
+| [x] | T-14 | Fixed-step game loop with render interpolation | R-1 | Frame-rate independence test passes; the browser loop interpolates between ticks from a pose history (`main.ts`). The interpolation itself has no test of its own |
+| [x] | T-15 | Gamepad / RC input, mapping wizard, calibration, persistence | R-8, R-9, R-12 | Wizard completes with a simulated radio in a browser run (`tools/radio-test.cjs`) and in unit tests. **No real radio or gamepad has been tried** |
+| [~] | T-16 | Keyboard virtual sticks | R-10 | Take-off, height hold and descent from the keyboard checked in a browser run (`tools/keyboard-test.cjs`). The scripted keyboard pilot did not manage a clean touchdown, so "land" is not ticked |
+| [x] | T-17 | Arming logic and reset | R-11 | Arm refusal test; refusal and switch-cycling seen in the browser run |
+| [x] | T-18 | Scene: sky, sun, terrain, shadows, fog | R-20 | Screenshot review |
+| [x] | T-19 | Vegetation, structures, gates, pads | R-20 | Screenshot review (trees and grass rebuilt, see D-15) |
+| [x] | T-20 | Quad model, FPV / chase / line-of-sight cameras | R-21, R-25 | View cycle screenshotted in all three modes |
+| [x] | T-21 | Post chain and FPV lens | R-21 | Lens curve and link noise seen in screenshots |
+| [x] | T-22 | OSD | R-22 | All fields seen live in screenshots |
+| [~] | T-23 | Motor audio | R-23 | Written and wired to rotor speed. **Not listened to**: there is no audio output here |
 
 ## Milestone 3 — Train with it
 
 | | ID | Task | Serves | Done when |
 | --- | --- | --- | --- | --- |
-| [ ] | T-24 | Flight recorder and metric functions | R-15 | Metric unit tests pass |
-| [ ] | T-25 | Lesson data model and curriculum content | R-13, R-14 | Lessons load; thresholds are data |
-| [ ] | T-26 | Session state machine, gate sequencing, zone and landing checks | R-13, R-14 | Headless test flies a lesson to completion |
-| [ ] | T-27 | Debrief screen with medals and coaching tips | R-14, R-16 | Every metric maps to a tip |
-| [ ] | T-28 | Progress, mastery gating, personal bests | R-13, R-18 | Survives reload |
-| [ ] | T-29 | Ghost replay | R-18 | Ghost follows stored path |
-| [ ] | T-30 | Real-world modifiers: wind, battery, link degradation | R-19 | Selectable per lesson |
-| [ ] | T-31 | Menus, settings (rates, tilt, FOV, quality, quad) | R-12, R-17, R-24 | Values persist |
-| [ ] | T-32 | "Before your first real pack" checklist | principle 1 | Reachable from menu |
+| [x] | T-24 | Flight recorder and metric functions | R-15 | Every metric tested on a synthetic flight (`tests/metrics.test.ts`) |
+| [x] | T-25 | Lesson data model and curriculum content | R-13, R-14 | 22 lessons in 7 stages; data sanity tests pass |
+| [x] | T-26 | Session state machine, gate sequencing, zone and landing checks | R-13, R-14 | A scripted pilot flies every lesson to completion headlessly (`tests/training.e2e.test.ts`) |
+| [x] | T-27 | Debrief screen with medals and coaching tips | R-14, R-16 | Every metric maps to a tip (test); debrief seen in a browser run |
+| [x] | T-28 | Progress, mastery gating, personal bests | R-13, R-18 | Survives reload (test); saved progress read back in a browser run |
+| [x] | T-29 | Ghost replay | R-18 | Ghost follows the stored path within 0.2 m (test), is saved on a personal best, and was seen flying in a second attempt in a browser screenshot |
+| [x] | T-30 | Real-world modifiers: wind, battery, link degradation | R-19 | Lessons for each; link noise screenshotted |
+| [x] | T-31 | Menus, settings (rates, throttle limit, tilt, FOV, quality, quad) | R-12, R-17, R-24 | Screens screenshotted; values persist in local storage |
+| [x] | T-32 | "Before your first real pack" checklist | principle 1 | Reachable from the menu |
 
 ## Milestone 4 — Ship
 
 | | ID | Task | Serves | Done when |
 | --- | --- | --- | --- | --- |
-| [ ] | T-33 | Browser verification: headless run, screenshots, console clean | R-24, R-26 | No console errors; screenshots reviewed |
-| [ ] | T-34 | README: how to run, controls, how to connect a radio | R-26 | README present |
-| [ ] | T-35 | Production build and publish a playable link | R-26 | Link opens and flies |
+| [x] | T-33 | Browser verification: headless run, screenshots, console clean | R-24, R-26 | Three browser runs finish with no console errors, on the dev server and on the production build. **Frame rate on real hardware not measured** (R-24 is unproven) |
+| [x] | T-34 | README: how to run, controls, how to connect a radio | R-26 | `README.md` |
+| [~] | T-35 | Production build and publish a playable link | R-26 | `npm run build` and `npm run build:single` work and the single file starts from disk. Published as a private page; the 3D view could not be checked inside that page's viewer from here |
 
 ## Log
 
@@ -76,4 +76,10 @@ Last updated: 2026-12-06
   - Stick directions are now tested in world terms (roll right moves right, and so on); no sign error was found.
   - Acro trainer added (D-12); arming and airmode thresholds now match Betaflight's documented defaults.
   - Requirements R-1, R-4, R-5, R-7 reworded to say exactly what is tested.
-- 2026-12-06 — Research status. Five note files were written from search-result summaries only (page fetching was failing). A papers verification pass could read nothing. A second pass did read 43 pages on betaflight.com, oscarliang.com, manual.edgetx.org, store.steampowered.com and discourse.threejs.org and confirmed or corrected the practitioner and firmware claims; it reached them with `curl` through the session proxy rather than the page-fetch tool it was told to use. Academic-paper figures remain unverified.
+- 2026-12-06 — Research status. (Corrected: an earlier version of this entry said all five note files came from search-result summaries. Three did: transfer, existing simulators, curriculum. The flight-dynamics note read firmware and simulator source directly from GitHub at pinned tags, and the tech-stack note read its GitHub-hosted sources directly.) A papers verification pass could read nothing. A second pass did read 43 pages on betaflight.com, oscarliang.com, manual.edgetx.org, store.steampowered.com and discourse.threejs.org and confirmed or corrected the practitioner and firmware claims; it reached them with `curl` through the session proxy rather than the page-fetch tool it was told to use. Academic-paper figures remain unverified.
+- 2026-12-06 — Research report written (`reports/`). It states what was verified against full pages and what was not; no academic paper could be opened.
+- 2026-12-06 — Game made playable: renderer, input, audio, training logic, menus, HUD and the main loop. A background builder wrote the training module; it was stopped before writing unit tests, which were then added by hand.
+- 2026-12-06 — Graphics pass (D-15): foliage-card trees, grass blades that share the terrain's ground-cover shader, a rebuilt mountain ring, noise-based water ripples, stronger sun against sky light, less haze. Render resolution is now budgeted per quality level and quality steps down by itself at low frame rates (D-16).
+- 2026-12-06 — Browser checks added in `tools/`. Driving the controller wizard with a simulated radio found a real fault: a stick sweep that missed one corner left that side calibrated short. Fixed (D-17) and covered by a test.
+- 2026-12-06 — Requirements re-read against the build. Added the throttle limit that R-12 asked for; widened camera tilt to 0–60 degrees and field of view to 90–170 degrees as R-21 says; wrote the per-metric tests R-15 asks for. Still open against the requirements: R-24 (frame rate on real hardware), R-23 (audio not heard).
+- 2026-12-06 — 142 tests pass. Production build is 790 kB of script (218 kB compressed).

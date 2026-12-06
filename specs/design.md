@@ -44,11 +44,23 @@ tests fly whole missions headlessly.
 | `src/training/lessons.ts`, `coaching.ts` | Curriculum data: goals, layouts, thresholds, tips | types |
 | `src/training/session.ts`, `tricks.ts` | Runs one lesson: state machine, gate logic, trick detection, scoring | lessons, metrics |
 | `src/training/progress.ts` | Unlocks, medals and personal bests behind a key-value store | types |
-| `src/input/` | Gamepad polling, mapping wizard, calibration, keyboard sticks | DOM |
-| `src/render/` | three.js scene, sky, terrain, props, gates, quad model, post | three, sim state |
-| `src/audio/` | Web Audio motor synth | Web Audio |
-| `src/ui/` | Menus, OSD, HUD, debrief, settings | DOM |
-| `src/main.ts` | Fixed-step loop, wiring | all |
+| `src/sim/ratesImport.ts` | Reads rates out of Betaflight CLI `diff` / `dump` text | rates |
+| `src/input/profile.ts` | Axis maps, throttle modes, the "move this stick" mapping wizard (pure, unit-tested) | nothing |
+| `src/input/manager.ts` | Gamepad API polling, saved profiles, keyboard sticks | DOM, profile |
+| `src/render/view.ts` | Owns the scene and draws one frame from simulation state; quality levels and pixel budget | everything in `render/` |
+| `src/render/environment.ts` | Sky, sun, image-based lighting, shadows, fog | three |
+| `src/render/terrain.ts` | Ground mesh from the physics height grid, ground-cover shader, water, mountain ring | world |
+| `src/render/vegetation.ts` | Trees from foliage cards, wind sway | map |
+| `src/render/grass.ts` | Grass blades around the camera, sharing the ground-cover shader | world, terrain |
+| `src/render/scenery.ts` | Buildings, containers, silos, windsock | map |
+| `src/render/course.ts` | Gates, pads, hover zones and guidance markers of a lesson | training layout |
+| `src/render/quadModel.ts` | The quad and its ghost | params |
+| `src/render/post.ts` | FPV lens model, lens/link shader, bloom, output | three |
+| `src/render/textures.ts` | Procedural surface textures | three |
+| `src/audio/motors.ts` | Motor and airflow sound from rotor speeds | Web Audio |
+| `src/game/settings.ts` | Pilot settings and storage that cannot throw | nothing |
+| `src/ui/` | Menus, briefing, debrief, settings, controller setup (`screens.ts`), in-flight OSD and task HUD (`hud.ts`) | DOM |
+| `src/main.ts` | Frame loop, pose history for interpolation and video delay, arming, crash and respawn handling, screen flow | all |
 
 ## Conventions
 
@@ -200,13 +212,25 @@ response in under 80 ms, and the flight times in R-7.
 
 - three.js `WebGLRenderer` (WebGL2). WebGPU is not required; see decision D-2.
 - Physical sky with a matching directional sun; the sky is baked to a PMREM
-  environment map for image-based lighting.
+  environment map for image-based lighting. The sun is much stronger than the
+  sky light, as outdoors, so shadows read.
 - One shadow cascade that follows the quad, snapped to texels.
 - Terrain is a deterministic height function shared by renderer and physics,
-  so what you see is exactly what you collide with.
+  so what you see is exactly what you collide with. Its colour comes from one
+  shader function of position, slope and height (grass, mown field, bare
+  earth, rock, sand).
+- Trees are trunks and limbs carrying alpha-tested leaf and needle cards from
+  one procedurally drawn atlas; crowns are lit with normals that point away
+  from the middle of the crown. Their proportions follow the tree colliders.
+- Grass is instanced blades on two tiles that wrap around the camera. Each
+  blade calls the same ground-cover function as the terrain and reads the
+  physics height grid, so it grows only where the ground is painted as grass
+  and stands on the surface (D-15).
 - All geometry and textures are generated in code. No downloads.
-- Post chain: scene → bloom → FPV lens pass (barrel distortion, chromatic
+- Post chain: scene → bloom → FPV lens pass (lens curve, chromatic
   aberration, vignette, grain, link noise) → output transform.
+- Three quality levels set shadow size, anti-aliasing, tree detail range,
+  grass density and a cap on rendered pixels (D-16).
 
 ## Decision log
 
@@ -226,6 +250,10 @@ response in under 80 ms, and the flight times in R-7.
 | D-12 | Teach acro from the first lesson, with a fading tilt limit | Practitioner guidance read in full: "nearly all serious FPV pilots fly Acro mode", learn it in the simulator first; Betaflight's acro trainer exists for exactly this ("start with a small angle limit and progressively increase"). Starting in Angle builds a self-levelling habit that must be unlearned | Angle-first lessons |
 | D-13 | Video-link delay is off by default and selectable: analog 20 ms, digital 28 ms, digital at 60 fps 44 ms | Those are one reviewer's 2026 bench measurements (oscarliang.com), not ours. A browser already adds display delay we cannot measure, so adding more by default would over-penalise; the link drills turn it on | Always-on delay |
 | D-14 | Throttle has two input modes: full travel (radios) and centre-up (spring-loaded gamepad sticks: centre = 0 %, top = 100 %) | A sprung stick cannot rest at zero throttle. Centre-up is labelled a compromise in the UI because it halves resolution and trains the wrong resting position | Forcing full travel on gamepads (cannot hold zero) |
+| D-15 | Vegetation is alpha-tested cards and instanced blades that share the terrain's ground-cover shader function | The first trees were flat-shaded cones and blobs, which failed R-20 on sight. Cards over a drawn atlas give leaf-level detail for a few hundred triangles a tree. Sharing one function between ground and grass means blades cannot grow on rock, sand or a landing pad, and take the colour of the ground under them | Downloaded tree models (breaks D-7); impostor billboards only (flat up close, and FPV flies close) |
+| D-16 | Frame rate comes before detail: default quality is medium, each level caps rendered pixels, and quality steps down by itself when the frame rate stays under 50 fps, unless the pilot picked a level | A trainer at a low frame rate teaches the wrong timing (see "Stick input, frame rate and smoothing"). Without a cap, a high-DPI laptop would render several times the pixels it needs. Frame rate on real hardware has not been measured here, so the game has to protect itself | Fixed high quality; automatic stepping up as well (risks hunting) |
+| D-17 | The mapping wizard works out stick travel after all sticks are identified, and uses the longer side for both when one side is clearly shorter | Found by driving the wizard with a simulated radio: a sweep that missed one corner left roll at half travel on that side. Sprung sticks are close to symmetric, so the longer excursion is the better estimate of both | Asking the pilot to repeat the sweep (more steps, same failure if they miss again) |
+| D-18 | Ship as a static site and as one self-contained HTML file | The single file opens from disk with a double-click and can be published as one document; nothing is fetched at run time (D-7) | Requiring a server |
 
 ## Open questions
 
