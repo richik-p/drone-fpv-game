@@ -20,6 +20,12 @@ export interface EffectToggles {
 export type CrashReason = 'obstacle' | 'ground' | 'flipped' | 'battery' | null;
 
 const MOTOR_EFFICIENCY = 0.72;
+/** Multiplier on the Cheeseman-Bennett term (1 = single rotor). Estimate. */
+const GE_GAIN = 3;
+/** Largest thrust gain ground effect may give. Estimate. */
+const GE_CAP = 0.35;
+/** Height of the rotor plane above the airframe origin (m). */
+const ROTOR_HEIGHT = 0.02;
 const TWO_PI = Math.PI * 2;
 
 function smoothstep(a: number, b: number, x: number): number {
@@ -123,8 +129,10 @@ export class Quad {
   }
 
   /**
-   * Try to arm. Returns null on success or a human-readable refusal, mirroring
-   * Betaflight's arming-disabled flags.
+   * Try to arm. Returns null on success or a human-readable refusal, in the
+   * spirit of Betaflight's arming-disabled flags. Both limits are Betaflight's
+   * documented defaults: throttle below min_check (1050, i.e. 5 %) and tilt
+   * within small_angle (25 degrees).
    */
   arm(sticks: Sticks): string | null {
     if (this.armed) return null;
@@ -178,10 +186,17 @@ export class Quad {
     const D = p.propDiameter;
     const discArea = Math.PI * 0.25 * D * D;
 
+    // Ground effect: thrust gain 1 + k (R / 4z)^2, the Cheeseman-Bennett form
+    // with an empirical multiplier because four interacting wakes give a
+    // stronger cushion than the single-rotor formula (k = 1). The formula is
+    // singular at z = R/4, so the rotor height is floored and the gain capped.
+    // Faded by tilt. GE_GAIN and GE_CAP are estimates; see specs/design.md.
     let ge = 1;
     if (this.effects.groundEffect && up.y > 0) {
-      // Empirical cushion that fades within about two prop diameters.
-      ge = 1 + 0.34 * Math.exp(-Math.max(0, this.agl) / (1.1 * D)) * up.y * up.y;
+      const R = D * 0.5;
+      const z = Math.max(this.agl + ROTOR_HEIGHT, 0.5 * R);
+      const x = R / (4 * z);
+      ge = 1 + Math.min(GE_CAP, GE_GAIN * x * x) * up.y;
     }
 
     // Prop wash: descending along the thrust axis into the rotor's own wake.

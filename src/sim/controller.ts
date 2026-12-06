@@ -32,12 +32,25 @@ export interface ControllerConfig {
   angleLimit: number;
   /** Angle-mode self-level gain (deg/s of rate per deg of error). */
   levelGain: number;
+  /**
+   * Acro trainer: in acro mode, stop the quad tilting past this angle (deg).
+   * 0 disables it. Modelled on Betaflight's acro trainer (full rate-mode
+   * handling inside the limit, a soft wall at the limit); the implementation
+   * here is our own and was not checked against the firmware.
+   */
+  acroTrainerLimit: number;
   /** Scales the top of the throttle range (Betaflight throttle_limit_percent / 100). */
   throttleLimit: number;
   /** Throttle expo 0..1 around throttleMid. */
   throttleExpo: number;
   throttleMid: number;
-  /** RC smoothing cutoff (Hz). */
+  /**
+   * RC smoothing cutoff (Hz). 0 = automatic, sized from the rate at which
+   * stick samples arrive. Sticks reach the sim once per rendered frame, so
+   * without smoothing a 60 fps display feeds the PID a 60 Hz staircase: the
+   * flight path barely changes, but the motors are kicked every frame and the
+   * pack drains measurably faster. See `smoothingCutoff` and design.md D-10.
+   */
   rcSmoothingHz: number;
 }
 
@@ -45,11 +58,12 @@ export const DEFAULT_CONTROLLER_CONFIG: ControllerConfig = {
   rates: DEFAULT_RATES,
   mode: 'acro',
   angleLimit: 50,
-  levelGain: 6,
+  levelGain: 5,
+  acroTrainerLimit: 0,
   throttleLimit: 1,
   throttleExpo: 0,
   throttleMid: 0.5,
-  rcSmoothingHz: 45,
+  rcSmoothingHz: 0,
 };
 
 const DEG = Math.PI / 180;
@@ -60,13 +74,14 @@ interface AxisState {
   prevGyro: number;
   sp1: number;
   sp2: number;
+  sp3: number;
   prevSp: number;
   spLp: number;
   ffFilt: number;
 }
 
 function newAxis(): AxisState {
-  return { i: 0, dFilt: 0, prevGyro: 0, sp1: 0, sp2: 0, prevSp: 0, spLp: 0, ffFilt: 0 };
+  return { i: 0, dFilt: 0, prevGyro: 0, sp1: 0, sp2: 0, sp3: 0, prevSp: 0, spLp: 0, ffFilt: 0 };
 }
 
 interface AxisGains {
@@ -94,6 +109,7 @@ export class FlightController {
   private readonly mixYaw: number[];
   private airmodeActive = false;
   private throttleFilt = 0;
+  private inputRateHz = 150;
 
   /** Smoothed rate setpoints (deg/s), exposed for OSD / analytics. */
   readonly setpoint = { roll: 0, pitch: 0, yaw: 0 };
@@ -149,12 +165,42 @@ export class FlightController {
     ];
   }
 
+  /** Tell the controller how often fresh stick samples arrive (Hz). */
+  setInputRate(hz: number): void {
+    if (Number.isFinite(hz) && hz > 0) this.inputRateHz = hz;
+  }
+
+  /**
+   * Effective setpoint-smoothing cutoff (Hz).
+   *
+   * Betaflight sizes this filter as 0.375 x the RC link rate (rc.c). We use
+   * the same rule with a 30 Hz floor: Betaflight's rule assumes a 150-500 Hz
+   * radio link, and at a 60 Hz input rate it would put the filter at 22.5 Hz
+   * and add about 5 ms to the stick response. The floor gives 3 ms of that
+   * back for a little more motor ripple. Above 80 Hz input the two agree.
+   */
+  get smoothingCutoff(): number {
+    const c = this.config.rcSmoothingHz;
+    if (c > 0) return c;
+    return Math.max(SMOOTHING_FLOOR_HZ, Math.min(SMOOTHING_CEIL_HZ, 0.375 * this.inputRateHz));
+  }
+
   reset(): void {
     for (const a of this.axes) Object.assign(a, newAxis());
     this.airmodeActive = false;
     this.throttleFilt = 0;
     this.motorOut.fill(0);
     this.setpoint.roll = this.setpoint.pitch = this.setpoint.yaw = 0;
+  }
+
+  /**
+   * Mark airmode as already engaged. A quad that is in the air has, by
+   * definition, been through the start threshold; use this when a flight
+   * begins airborne (mid-air lesson starts, tests) so it is not left in the
+   * on-the-pad state.
+   */
+  engageAirmode(): void {
+    this.airmodeActive = true;
   }
 
   /** Throttle stick 0..1 -> motor throttle 0..1 after expo and limit. */
@@ -216,19 +262,34 @@ export class FlightController {
       }
     }
 
+    if (cfg.mode === 'acro' && cfg.acroTrainerLimit > 0) {
+      // Clamp the rate so the tilt approaches the limit asymptotically and is
+      // pushed back if it is already beyond it.
+      const lim = cfg.acroTrainerLimit;
+      const k = 7;
+      const rollDeg = att.roll / DEG;
+      const pitchDeg = att.pitch / DEG;
+      spRoll = Math.max((-lim - rollDeg) * k, Math.min((lim - rollDeg) * k, spRoll));
+      spPitch = Math.max((-lim - pitchDeg) * k, Math.min((lim - pitchDeg) * k, spPitch));
+    }
+
     const throttle = this.throttleCurve(sticks.throttle);
     // Light throttle smoothing, equivalent to RC smoothing on the throttle channel.
-    const kThr = 1 - Math.exp(-dt * 2 * Math.PI * cfg.rcSmoothingHz);
+    const cutoff = this.smoothingCutoff;
+    const kThr = 1 - Math.exp(-dt * 2 * Math.PI * cutoff);
     this.throttleFilt += (throttle - this.throttleFilt) * kThr;
     const thr = this.throttleFilt;
 
-    // Airmode engages once the pilot has lifted off, exactly like Betaflight's
-    // airmode_start_throttle_percent, so the quad sits calmly on the pad.
-    if (!this.airmodeActive && thr > 0.2) this.airmodeActive = true;
+    // Airmode engages once the throttle has first been raised, so the quad sits
+    // calmly on the pad. The threshold is Betaflight's
+    // airmode_start_throttle_percent = 25 (2025.12 CLI reference).
+    if (!this.airmodeActive && thr > AIRMODE_START) this.airmodeActive = true;
 
     const sps = [spRoll * DEG, spPitch * DEG, spYaw * DEG];
     const u = [0, 0, 0];
-    const kSmooth = 1 - Math.exp(-dt * 2 * Math.PI * cfg.rcSmoothingHz);
+    // Three cascaded first-order stages; each stage's corner is raised so the
+    // cascade's -3 dB point lands on `cutoff` (1 / sqrt(2^(1/3) - 1) = 1.961).
+    const kSmooth = 1 - Math.exp(-dt * 2 * Math.PI * cutoff * PT3_CORRECTION);
     const kD = 1 - Math.exp(-dt * 2 * Math.PI * 110);
     const kRelax = 1 - Math.exp(-dt * 2 * Math.PI * 15);
     const kFf = 1 - Math.exp(-dt * 2 * Math.PI * 60);
@@ -237,10 +298,11 @@ export class FlightController {
     for (let k = 0; k < 3; k++) {
       const a = this.axes[k]!;
       const g = this.gains[k]!;
-      // PT2 RC smoothing
+      // PT3 RC smoothing
       a.sp1 += (sps[k]! - a.sp1) * kSmooth;
       a.sp2 += (a.sp1 - a.sp2) * kSmooth;
-      const sp = a.sp2;
+      a.sp3 += (a.sp2 - a.sp3) * kSmooth;
+      const sp = a.sp3;
       const rate = gyro[k]!;
       const err = sp - rate;
 
@@ -272,9 +334,9 @@ export class FlightController {
       else if (sum < -g.limit) sum = -g.limit;
       u[k] = sum;
     }
-    this.setpoint.roll = this.axes[0].sp2 / DEG;
-    this.setpoint.pitch = this.axes[1].sp2 / DEG;
-    this.setpoint.yaw = this.axes[2].sp2 / DEG;
+    this.setpoint.roll = this.axes[0].sp3 / DEG;
+    this.setpoint.pitch = this.axes[1].sp3 / DEG;
+    this.setpoint.yaw = this.axes[2].sp3 / DEG;
 
     // ----- mixer
     const n = this.params.motors.length;
@@ -282,7 +344,7 @@ export class FlightController {
     let mixMax = -Infinity;
     const mix = MIX_SCRATCH;
     // Before airmode engages, authority scales with throttle so nothing winds up on the ground.
-    const authority = this.airmodeActive ? 1 : Math.min(1, thr / 0.2);
+    const authority = this.airmodeActive ? 1 : Math.min(1, thr / AIRMODE_START);
     for (let i = 0; i < n; i++) {
       const m =
         (u[0]! * this.mixRoll[i]! + u[1]! * this.mixPitch[i]! + u[2]! * this.mixYaw[i]!) * authority;
@@ -322,3 +384,8 @@ export class FlightController {
 }
 
 const MIX_SCRATCH: number[] = [0, 0, 0, 0];
+const PT3_CORRECTION = 1 / Math.sqrt(Math.cbrt(2) - 1);
+const SMOOTHING_FLOOR_HZ = 30;
+/** Betaflight airmode_start_throttle_percent default (2025.12 CLI reference). */
+const AIRMODE_START = 0.25;
+const SMOOTHING_CEIL_HZ = 120;

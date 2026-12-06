@@ -180,3 +180,21 @@ describe('determinism', () => {
 });
 
 export { DT };
+
+describe('acro trainer', () => {
+  it('lets the pilot fly rate mode but stops the tilt at the limit', () => {
+    const w = flatWorld();
+    const q = makeQuad({ mode: 'acro', acroTrainerLimit: 30 });
+    q.battery.infinite = true;
+    airborne(q, 300);
+    let maxRoll = 0;
+    run(q, w, 2, () => sticks(0.4, 1, 0, 0), () => {
+      maxRoll = Math.max(maxRoll, q.attitude.roll * DEG);
+    });
+    expect(maxRoll).toBeGreaterThan(26);
+    expect(maxRoll).toBeLessThan(36);
+    // releasing the stick does NOT self-level: it is still rate mode
+    run(q, w, 1, () => sticks(0.4));
+    expect(q.attitude.roll * DEG).toBeGreaterThan(24);
+  });
+});

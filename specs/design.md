@@ -36,9 +36,14 @@ tests fly whole missions headlessly.
 | `src/sim/battery.ts` | LiPo OCV curve, sag, consumption | params |
 | `src/sim/quad.ts` | Rigid body, motors, aero, contacts, crash rules | controller, battery, world interface |
 | `src/sim/world.ts` | Terrain height function, collider set, wind field (pure data + maths) | nothing |
-| `src/training/metrics.ts` | Flight recorder and metric calculators | sim types |
-| `src/training/lessons.ts` | Curriculum data: goals, layouts, thresholds, tips | metrics |
-| `src/training/session.ts` | Runs one lesson: state machine, gate logic, scoring | lessons, metrics |
+| `src/sim/map.ts` | Where the trees, buildings and windsock stand, and their colliders | world |
+| `src/sim/stepper.ts` | Turns frame time into a whole number of 1 ms physics ticks | nothing |
+| `src/training/types.ts` | The data contract between lessons, session, renderer and UI | nothing |
+| `src/training/layout.ts` | Places a lesson's gates, pads and zones on the terrain | world |
+| `src/training/recorder.ts`, `metrics.ts` | Flight recorder and metric calculators | sim types |
+| `src/training/lessons.ts`, `coaching.ts` | Curriculum data: goals, layouts, thresholds, tips | types |
+| `src/training/session.ts`, `tricks.ts` | Runs one lesson: state machine, gate logic, trick detection, scoring | lessons, metrics |
+| `src/training/progress.ts` | Unlocks, medals and personal bests behind a key-value store | types |
 | `src/input/` | Gamepad polling, mapping wizard, calibration, keyboard sticks | DOM |
 | `src/render/` | three.js scene, sky, terrain, props, gates, quad model, post | three, sim state |
 | `src/audio/` | Web Audio motor synth | Web Audio |
@@ -55,15 +60,18 @@ tests fly whole missions headlessly.
   happens in exactly one place (`quad.ts`).
 - **Motor order:** Betaflight "props in" quad-X: 1 rear-right, 2 front-right,
   3 rear-left, 4 front-left.
-- **Time:** physics `dt = 1 ms`, accumulator in `main.ts`, render interpolates.
-  At most 50 ms of physics is simulated per frame so a stalled tab cannot spiral.
+- **Time:** physics `dt = 1 ms`; `sim/stepper.ts` converts frame time to ticks
+  and the renderer interpolates between the last two states. At most 50 ms of
+  physics is simulated per frame so a stalled tab cannot spiral.
+- **Headings** are radians about +Y: 0 faces −Z, positive turns left.
 
 ## Flight model
 
 Per 1 ms step, in order:
 
-1. **Controller.** Sticks → rate setpoint (deg/s) via the rate curve → PT2 RC
-   smoothing → PID per axis (P on error, I with relax and clamp, D on
+1. **Controller.** Sticks → rate setpoint (deg/s) via the rate curve → acro
+   trainer or self-levelling if the lesson uses them → RC smoothing (see
+   below) → PID per axis (P on error, I with relax and clamp, D on
    measurement through a 110 Hz PT1, feedforward on setpoint derivative) →
    mixer. If the mix range exceeds 1 it is scaled; airmode then shifts
    collective so no motor clips. Output is four commands in `[idle, 1]`.
@@ -82,8 +90,9 @@ Per 1 ms step, in order:
    0.4–1.6× the induced velocity and is not moving sideways fast enough to
    clear its wake, each motor's thrust is modulated by band-limited noise. The
    PID fights it through the motor lag, producing the real wobble.
-7. **Ground effect.** Cheeseman–Bennett factor, clamped, scaled by how level
-   the quad is.
+7. **Ground effect.** Thrust is multiplied by `1 + 3 (R / 4z)²`, capped at
+   +35 % and scaled by how level the quad is (`R` rotor radius, `z` rotor
+   height above ground). See D-11 for where the form comes from.
 8. **Battery.** Current from mechanical power over efficiency; terminal
    voltage `V = OCV(soc) − I R`; `V` feeds back into step 2.
 9. **Contacts.** Ten body points against terrain and colliders. Fast contacts
@@ -95,6 +104,76 @@ Per 1 ms step, in order:
 Gains are not hand-typed per airframe. `controller.ts` computes the angular
 acceleration per unit of mixer command from mass properties, then places the
 closed-loop poles (natural frequency and damping) for that class of quad.
+
+As a sanity check, the derived roll gains for the 5" preset land close to
+Betaflight's stock tune: P 0.077 per rad/s against 0.083 for stock P = 45, and
+D 1.3e-3 against 0.9e-3 to 1.2e-3 for stock D 30 / D-max 40. The comparison
+assumes Betaflight's PID sum divided by 1000 is a fraction of motor range, as
+the research notes record from the firmware source.
+
+### Stick input, frame rate and smoothing
+
+The browser gives one stick reading per rendered frame, so the controller
+sees a staircase. Left raw, each stair kicks the motors: the airframe hardly
+moves (under 0.1 deg/s of ripple) but the motors work harder and the pack
+drains faster. Betaflight solves the same problem for radio links with a
+third-order low-pass whose cutoff is 0.375 × the link rate; we use the same
+filter, sized from the measured frame rate, with a floor of 30 Hz so a slow
+frame rate cannot make the quad feel sluggish.
+
+Measured (`tests/loop.test.ts` guards the 60 fps and 144 fps rows). Motor
+step and drain use a 1.5 Hz roll-stick sweep at half throttle; drain is
+relative to a stick read every millisecond. Response is the time for the
+body rate to reach 90 % of a 400 deg/s step, 45 ms with no smoothing:
+
+| Frame rate | Cutoff | Largest motor step per tick | Extra battery drain | Response to a step |
+| --- | --- | --- | --- | --- |
+| 144 fps | 54 Hz | 0.44 % of range | +0.2 % | 45 ms |
+| 60 fps | 30 Hz (floor) | 0.67 % | +1.2 % | 47 ms |
+| 30 fps | 30 Hz (floor) | 1.7 % | +6.6 % | 47 ms |
+| *30 fps, no smoothing* | – | *26 %* | *+12.2 %* | *45 ms* |
+| *60 fps, no smoothing* | – | *13 %* | *+7.7 %* | *45 ms* |
+
+So smoothing costs about 2 ms and removes almost all of the roughness.
+Sampling itself adds up to one frame of delay (16.7 ms at 60 fps, 33 ms at
+30 fps) before the controller sees a stick move at all, which no filter can
+remove. The game warns below 50 fps for that reason.
+
+### What the controller leaves out
+
+These Betaflight features are deliberately not modelled. In the firmware each
+one works around a problem this simulation does not have (sensor noise, frame
+resonance, radio jitter) or one that the tests show does not appear here:
+
+| Feature | Why it is absent |
+| --- | --- |
+| Gyro low-pass, notch and RPM filters | The simulated gyro is noise-free |
+| TPA (less D at high throttle) | Step tests at 25–100 % throttle show no oscillation (rate ripple under 0.3 deg/s) |
+| D-max | Same; one fixed D is enough without noise |
+| Anti-gravity | Throttle punches hold attitude within the test limits without it |
+| Feedforward boost, jitter reduction, averaging | Inputs are already smoothed; no radio jitter exists |
+| Dynamic idle | Motor idle is ideal; no desync to prevent |
+| Thrust linearisation | Off by default in Betaflight too (`thrust_linear = 0`) |
+| Voltage sag compensation | Off by default in Betaflight too, and its absence is what makes sag teachable |
+
+Consequence worth stating: the simulated quad is a **well-tuned** quad. It
+will not teach a pilot what a badly tuned or noisy one feels like.
+
+## Where the numbers come from
+
+The research behind this project could mostly not open primary sources (see
+`reports/`). Each number therefore carries one of three labels:
+
+| Label | Meaning | Examples |
+| --- | --- | --- |
+| **Firmware / docs** | Read from the Betaflight source or betaflight.com | Actual-rates formula and 70 / 670 / 0 defaults; motor order; PID sum limits 500 / 400; I-term relax 15 Hz; RC smoothing 0.375 × rate, PT3; airmode start 25 %; arming limits (throttle under 5 %, tilt under 25°); battery warning 3.5 V and minimum 3.3 V per cell; idle 5.5 % |
+| **Estimate** | A typical value for the class, chosen by us, checked only through behaviour | Every airframe number in `params.ts`; drag areas; prop wash model; contact stiffness; crash thresholds; battery resistance; acro-trainer wall gain |
+| **Recalled** | A published form remembered but not re-read | Ground-effect formula (Cheeseman–Bennett); thrust falling linearly with advance ratio |
+
+What the estimates are held to is behaviour a pilot would recognise, and
+those bands are themselves our estimates of typical real quads: hover at
+25–35 % throttle, thrust-to-weight 8–10, top speed 130–170 km/h, 90 % rate
+response in under 80 ms, and the flight times in R-7.
 
 ## Training model
 
@@ -110,6 +189,12 @@ closed-loop poles (natural frequency and damping) for that class of quad.
   have (OSD) plus the task marker. Scores and coaching appear in the debrief.
   This follows the guidance-hypothesis finding that constant concurrent
   feedback helps in-session performance but hurts retention.
+- **Acro from lesson one.** The first lessons fly in acro with a tilt limit
+  (the acro trainer) that widens and then disappears: 25°, 45°, off. Angle
+  and Horizon exist as settings for free flight but no lesson depends on
+  them (D-12).
+- **Pass standards** are criteria, not hours: each lesson's medals come from
+  measured thresholds, and stages unlock on passing the one before.
 
 ## Rendering
 
@@ -136,14 +221,24 @@ closed-loop poles (natural frequency and damping) for that class of quad.
 | D-7 | Procedural assets only | Works offline, no licences to track, small repo | Downloaded HDRIs and scans: prettier, but a runtime dependency |
 | D-8 | Debrief-after-run feedback, minimal in-flight HUD | Motor-learning research on feedback and retention | Live score popups |
 | D-9 | No accounts, local storage only | Principle 4; nothing in scope needs a server | Cloud saves, leaderboards (deferred) |
+| D-10 | Stick smoothing is a PT3 at 0.375 × frame rate, floored at 30 Hz and capped at 120 Hz | Betaflight's own rule for radio links, applied to the browser's once-per-frame input. The floor is our addition: the pure rule costs an extra 5 ms at 60 fps and 12 ms at 30 fps for no benefit a pilot can feel | Fixed 45 Hz (drain +8.8 % at 30 fps); no smoothing (motor kicks up to 26 % of range at 30 fps); pure 0.375 rule (laggy at low frame rates) |
+| D-11 | Ground effect is `1 + 3 (R/4z)²`, capped at +35 % | Keeps the height dependence of the textbook single-rotor result while matching the stronger effect reported for small quads. The gain of 3 and the cap are estimates; the form is recalled, not re-read | The first implementation, an invented exponential with no source; plain Cheeseman–Bennett (too weak at quad scale according to the notes) |
+| D-12 | Teach acro from the first lesson, with a fading tilt limit | Practitioner guidance read in full: "nearly all serious FPV pilots fly Acro mode", learn it in the simulator first; Betaflight's acro trainer exists for exactly this ("start with a small angle limit and progressively increase"). Starting in Angle builds a self-levelling habit that must be unlearned | Angle-first lessons |
+| D-13 | Video-link delay is off by default and selectable: analog 20 ms, digital 28 ms, digital at 60 fps 44 ms | Those are one reviewer's 2026 bench measurements (oscarliang.com), not ours. A browser already adds display delay we cannot measure, so adding more by default would over-penalise; the link drills turn it on | Always-on delay |
+| D-14 | Throttle has two input modes: full travel (radios) and centre-up (spring-loaded gamepad sticks: centre = 0 %, top = 100 %) | A sprung stick cannot rest at zero throttle. Centre-up is labelled a compromise in the UI because it halves resolution and trains the wrong resting position | Forcing full travel on gamepads (cannot hold zero) |
 
 ## Open questions
 
-Tracked here until the research report settles them; each will become a
-decision row or a requirement edit.
+None open. The three that stood here became D-12 (acro first), D-13 (link
+delay) and D-14 (gamepad throttle).
 
-- Should the very first lessons use Angle mode, or go straight to Acro with
-  slow rates? (Affects lesson 1–3 design.)
-- How much link latency to add by default to mimic an analog or digital video
-  system.
-- Whether a spring-centred gamepad throttle should be remapped or left raw.
+## Known limits of the model
+
+- Every airframe number is an estimate (see "Where the numbers come from").
+- The quad is perfectly tuned and its sensors are perfect.
+- Prop wash is a plausible disturbance in the right flight regime, not a
+  fluid simulation; its strength is tuned by feel and has not been compared
+  with flight logs.
+- Wind is a steady flow plus gust noise. There is no turbulence behind trees
+  or buildings.
+- Collisions end the flight or bounce; props do not bend and arms do not break.

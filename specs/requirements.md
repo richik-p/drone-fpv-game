@@ -33,13 +33,13 @@ Each requirement lists its acceptance check. IDs are stable.
 
 | ID | Requirement | Accepted when |
 | --- | --- | --- |
-| R-1 | Rigid-body quadrotor simulated at a fixed 1 kHz step, independent of frame rate | Same inputs give the same trajectory at 30 and 144 fps (unit test) |
+| R-1 | Rigid-body quadrotor simulated at a fixed 1 kHz step, independent of frame rate | With held sticks and pinned smoothing the trajectory is bit-identical at 30, 60 and 144 fps. With moving sticks sampled once per frame, runs differ only by input delay; at 60 fps and above no tick moves a motor by 1 % of its range and battery drain is within 2 % of ideal continuous input. 30 fps is a bounded, documented degradation (`tests/loop.test.ts`) |
 | R-2 | Per-motor thrust with first-order motor lag, thrust falling with inflow, reaction torque | Hover throttle 25–35 %, thrust-to-weight 8–10:1, top speed 130–170 km/h for the 5" preset (unit tests) |
 | R-3 | Betaflight rate curves (Actual and Betaflight types) with expo, numerically identical to the firmware formulas | Table test against known values (e.g. 70/670/0 gives 670 deg/s at full stick) |
-| R-4 | Rate-mode PID controller with feedforward, airmode and mixer saturation; Angle and Horizon modes for assisted lessons | Step response reaches 90 % of a 400 deg/s command in under 80 ms with under 12 % overshoot at 25 %, 50 % and 90 % throttle |
-| R-5 | Secondary effects pilots feel: prop wash, ground effect, battery sag, drag, wind and gusts | Each effect can be toggled and has a test showing it changes the trajectory in the expected direction |
+| R-4 | Rate-mode PID controller with feedforward, airmode and mixer saturation; acro-trainer tilt limit, Angle and Horizon modes for assisted lessons | Step response reaches 90 % of a 400 deg/s command in under 80 ms with under 12 % overshoot at 25 %, 50 % and 90 % throttle; no sustained oscillation up to 100 % throttle; a 300 deg/s knock is arrested within 60 ms and the attitude restored; stick directions are correct in world terms (`tests/directions.test.ts`) |
+| R-5 | Secondary effects pilots feel: prop wash, ground effect, battery sag, drag, wind and gusts | Prop wash, ground effect, battery sag and wind can each be toggled and each has a test showing the expected change. Drag is always on and is tested through top speed and terminal velocity. Ground effect is checked quantitatively against its formula |
 | R-6 | Collisions with terrain, gates, trees and structures; hard impacts end the flight, soft touches do not | Quad rests on the pad without jitter; a 10 m/s gate strike is a crash; a 1 m/s landing is not |
-| R-7 | Battery model with capacity, sag and a low-voltage warning | A hover-only flight lasts 7–11 min, aggressive flight 2.5–4.5 min |
+| R-7 | Battery model with capacity, sag and a low-voltage warning | On the 5" preset, to 80 % of a 1300 mAh pack: hover 7–11 min, freestyle (cruise near hover with a punch every 4 s) 3–5 min, race pace (throttle 15–95 %, mean 55 %) 2–3 min. Bands are estimates of typical real flight times, not sourced figures. Measured: 10.3, 4.9 and 2.5 min |
 
 ### Controls
 

@@ -1,0 +1,294 @@
+/**
+ * Procedural textures drawn to canvases at start-up. Nothing is downloaded.
+ */
+
+import * as THREE from 'three';
+import type { Surface } from '../sim/map';
+
+function rng(seed: number): () => number {
+  let a = seed >>> 0;
+  return () => {
+    a = (a + 0x6d2b79f5) >>> 0;
+    let t = a;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+function canvas(size: number): [HTMLCanvasElement, CanvasRenderingContext2D] {
+  const c = document.createElement('canvas');
+  c.width = c.height = size;
+  return [c, c.getContext('2d')!];
+}
+
+function finish(c: HTMLCanvasElement, srgb = true): THREE.CanvasTexture {
+  const t = new THREE.CanvasTexture(c);
+  t.wrapS = t.wrapT = THREE.RepeatWrapping;
+  t.anisotropy = 8;
+  if (srgb) t.colorSpace = THREE.SRGBColorSpace;
+  t.generateMipmaps = true;
+  t.minFilter = THREE.LinearMipmapLinearFilter;
+  return t;
+}
+
+function speckle(g: CanvasRenderingContext2D, size: number, r: () => number, n: number, alpha: number, dark = true): void {
+  for (let i = 0; i < n; i++) {
+    const v = dark ? Math.floor(r() * 60) : 190 + Math.floor(r() * 65);
+    g.fillStyle = `rgba(${v},${v},${v},${alpha * r()})`;
+    const s = 1 + r() * 2.5;
+    g.fillRect(r() * size, r() * size, s, s);
+  }
+}
+
+function stains(g: CanvasRenderingContext2D, size: number, r: () => number, n: number, color: string): void {
+  for (let i = 0; i < n; i++) {
+    const x = r() * size;
+    const y = r() * size * 0.6;
+    const w = 6 + r() * 26;
+    const h = 60 + r() * 260;
+    const grad = g.createLinearGradient(0, y, 0, y + h);
+    grad.addColorStop(0, color);
+    grad.addColorStop(1, 'rgba(0,0,0,0)');
+    g.fillStyle = grad;
+    g.fillRect(x, y, w, h);
+  }
+}
+
+function concrete(): THREE.Texture {
+  const [c, g] = canvas(512);
+  const r = rng(11);
+  g.fillStyle = '#8d8c86';
+  g.fillRect(0, 0, 512, 512);
+  // Blotchy tone variation
+  for (let i = 0; i < 90; i++) {
+    const x = r() * 512;
+    const y = r() * 512;
+    const rad = 30 + r() * 110;
+    const grad = g.createRadialGradient(x, y, 0, x, y, rad);
+    const v = r() < 0.5 ? 70 : 170;
+    grad.addColorStop(0, `rgba(${v},${v},${v - 6},0.10)`);
+    grad.addColorStop(1, 'rgba(0,0,0,0)');
+    g.fillStyle = grad;
+    g.fillRect(x - rad, y - rad, rad * 2, rad * 2);
+  }
+  speckle(g, 512, r, 9000, 0.22, true);
+  speckle(g, 512, r, 5000, 0.16, false);
+  // Formwork lines
+  g.strokeStyle = 'rgba(40,40,38,0.35)';
+  g.lineWidth = 1.5;
+  for (let y = 0; y < 512; y += 128) {
+    g.beginPath();
+    g.moveTo(0, y + 0.5);
+    g.lineTo(512, y + 0.5);
+    g.stroke();
+  }
+  for (let x = 0; x < 512; x += 256) {
+    g.beginPath();
+    g.moveTo(x + 0.5, 0);
+    g.lineTo(x + 0.5, 512);
+    g.stroke();
+  }
+  stains(g, 512, r, 22, 'rgba(35,32,26,0.22)');
+  // A little graffiti-ish colour so the bando reads as abandoned
+  const cols = ['rgba(190,60,50,0.5)', 'rgba(60,120,190,0.5)', 'rgba(230,200,60,0.45)'];
+  for (let i = 0; i < 5; i++) {
+    g.strokeStyle = cols[i % cols.length]!;
+    g.lineWidth = 3 + r() * 5;
+    g.lineCap = 'round';
+    g.beginPath();
+    let x = r() * 420;
+    let y = 300 + r() * 180;
+    g.moveTo(x, y);
+    for (let k = 0; k < 5; k++) {
+      x += 14 + r() * 26;
+      y += (r() - 0.5) * 50;
+      g.lineTo(x, y);
+    }
+    g.stroke();
+  }
+  return finish(c);
+}
+
+function corrugated(base: string, seed: number, rust: number): THREE.Texture {
+  const [c, g] = canvas(512);
+  const r = rng(seed);
+  g.fillStyle = base;
+  g.fillRect(0, 0, 512, 512);
+  // Vertical ribs: light then shadow
+  for (let x = 0; x < 512; x += 32) {
+    const grad = g.createLinearGradient(x, 0, x + 32, 0);
+    grad.addColorStop(0, 'rgba(255,255,255,0.16)');
+    grad.addColorStop(0.35, 'rgba(255,255,255,0.0)');
+    grad.addColorStop(0.7, 'rgba(0,0,0,0.22)');
+    grad.addColorStop(1, 'rgba(0,0,0,0.0)');
+    g.fillStyle = grad;
+    g.fillRect(x, 0, 32, 512);
+  }
+  speckle(g, 512, r, 3000, 0.12, true);
+  stains(g, 512, r, Math.floor(10 + rust * 60), `rgba(110,55,22,${0.18 + rust * 0.3})`);
+  if (rust > 0.4) {
+    for (let i = 0; i < 140; i++) {
+      const x = r() * 512;
+      const y = r() * 512;
+      const rad = 6 + r() * 40;
+      const grad = g.createRadialGradient(x, y, 0, x, y, rad);
+      grad.addColorStop(0, 'rgba(120,58,24,0.5)');
+      grad.addColorStop(1, 'rgba(120,58,24,0)');
+      g.fillStyle = grad;
+      g.fillRect(x - rad, y - rad, rad * 2, rad * 2);
+    }
+  }
+  return finish(c);
+}
+
+function wood(): THREE.Texture {
+  const [c, g] = canvas(256);
+  const r = rng(5);
+  g.fillStyle = '#7a5a3a';
+  g.fillRect(0, 0, 256, 256);
+  for (let i = 0; i < 400; i++) {
+    g.strokeStyle = `rgba(${30 + r() * 40},${20 + r() * 25},10,${0.08 + r() * 0.2})`;
+    g.lineWidth = 0.6 + r() * 1.6;
+    const x = r() * 256;
+    g.beginPath();
+    g.moveTo(x, 0);
+    g.bezierCurveTo(x + (r() - 0.5) * 10, 80, x + (r() - 0.5) * 10, 170, x + (r() - 0.5) * 6, 256);
+    g.stroke();
+  }
+  return finish(c);
+}
+
+const surfaceCache = new Map<Surface, THREE.MeshStandardMaterial>();
+
+export function surfaceMaterial(s: Surface): THREE.MeshStandardMaterial {
+  const hit = surfaceCache.get(s);
+  if (hit) return hit;
+  let m: THREE.MeshStandardMaterial;
+  switch (s) {
+    case 'concrete':
+      m = new THREE.MeshStandardMaterial({ map: concrete(), roughness: 0.93, metalness: 0 });
+      break;
+    case 'metal':
+      m = new THREE.MeshStandardMaterial({ map: corrugated('#9aa3a6', 21, 0.15), roughness: 0.55, metalness: 0.55 });
+      break;
+    case 'roof':
+      m = new THREE.MeshStandardMaterial({ map: corrugated('#56605f', 22, 0.3), roughness: 0.6, metalness: 0.45 });
+      break;
+    case 'rust':
+      m = new THREE.MeshStandardMaterial({ map: corrugated('#8a8076', 23, 0.9), roughness: 0.85, metalness: 0.25 });
+      break;
+    case 'containerA':
+      m = new THREE.MeshStandardMaterial({ map: corrugated('#a8432f', 31, 0.25), roughness: 0.7, metalness: 0.2 });
+      break;
+    case 'containerB':
+      m = new THREE.MeshStandardMaterial({ map: corrugated('#2f5f8f', 32, 0.2), roughness: 0.7, metalness: 0.2 });
+      break;
+    case 'containerC':
+      m = new THREE.MeshStandardMaterial({ map: corrugated('#c9a23a', 33, 0.3), roughness: 0.7, metalness: 0.2 });
+      break;
+    default:
+      m = new THREE.MeshStandardMaterial({ map: wood(), roughness: 0.85, metalness: 0 });
+  }
+  surfaceCache.set(s, m);
+  return m;
+}
+
+/** Tiling water normal map built from summed sine ripples. */
+export function waterNormalTexture(): THREE.Texture {
+  const size = 256;
+  const [c, g] = canvas(size);
+  const img = g.createImageData(size, size);
+  const r = rng(77);
+  const waves: { kx: number; ky: number; a: number; p: number }[] = [];
+  for (let i = 0; i < 14; i++) {
+    const kx = Math.round((r() - 0.5) * 16);
+    const ky = Math.round((r() - 0.5) * 16);
+    waves.push({ kx, ky, a: 0.6 / (1 + Math.hypot(kx, ky) * 0.35), p: r() * 6.283 });
+  }
+  const k = (Math.PI * 2) / size;
+  for (let y = 0; y < size; y++) {
+    for (let x = 0; x < size; x++) {
+      let dx = 0;
+      let dy = 0;
+      for (const w of waves) {
+        const ph = (w.kx * x + w.ky * y) * k + w.p;
+        const cs = Math.cos(ph) * w.a;
+        dx += cs * w.kx;
+        dy += cs * w.ky;
+      }
+      const nx = -dx * 0.06;
+      const ny = -dy * 0.06;
+      const nz = 1;
+      const l = Math.hypot(nx, ny, nz);
+      const i = (y * size + x) * 4;
+      img.data[i] = (nx / l) * 127 + 128;
+      img.data[i + 1] = (ny / l) * 127 + 128;
+      img.data[i + 2] = (nz / l) * 127 + 128;
+      img.data[i + 3] = 255;
+    }
+  }
+  g.putImageData(img, 0, 0);
+  return finish(c, false);
+}
+
+/** Landing pad: concentric rings and an H, with worn paint. */
+export function padTexture(): THREE.Texture {
+  const [c, g] = canvas(512);
+  const r = rng(3);
+  g.fillStyle = '#3d4044';
+  g.fillRect(0, 0, 512, 512);
+  speckle(g, 512, r, 7000, 0.25, true);
+  speckle(g, 512, r, 2500, 0.12, false);
+  g.strokeStyle = '#e9e4d6';
+  g.lineWidth = 16;
+  g.beginPath();
+  g.arc(256, 256, 232, 0, Math.PI * 2);
+  g.stroke();
+  g.strokeStyle = '#f0b429';
+  g.lineWidth = 10;
+  g.beginPath();
+  g.arc(256, 256, 120, 0, Math.PI * 2);
+  g.stroke();
+  g.fillStyle = '#e9e4d6';
+  g.fillRect(196, 176, 26, 160);
+  g.fillRect(290, 176, 26, 160);
+  g.fillRect(196, 243, 120, 26);
+  // Wear
+  g.globalCompositeOperation = 'destination-out';
+  for (let i = 0; i < 500; i++) {
+    g.fillStyle = `rgba(0,0,0,${r() * 0.25})`;
+    g.fillRect(r() * 512, r() * 512, 2 + r() * 6, 1 + r() * 3);
+  }
+  g.globalCompositeOperation = 'source-over';
+  const t = finish(c);
+  t.wrapS = t.wrapT = THREE.ClampToEdgeWrapping;
+  return t;
+}
+
+/** Padded race-gate foam: alternating colour blocks. */
+export function gateTexture(a: string, b: string): THREE.Texture {
+  const [c, g] = canvas(128);
+  const r = rng(9);
+  for (let i = 0; i < 4; i++) {
+    g.fillStyle = i % 2 === 0 ? a : b;
+    g.fillRect(0, i * 32, 128, 32);
+  }
+  speckle(g, 128, r, 600, 0.12, true);
+  return finish(c);
+}
+
+/** Soft round sprite for prop blur and glows. */
+export function discTexture(): THREE.Texture {
+  const [c, g] = canvas(128);
+  const grad = g.createRadialGradient(64, 64, 6, 64, 64, 63);
+  grad.addColorStop(0, 'rgba(255,255,255,0.0)');
+  grad.addColorStop(0.25, 'rgba(255,255,255,0.35)');
+  grad.addColorStop(0.9, 'rgba(255,255,255,0.5)');
+  grad.addColorStop(1, 'rgba(255,255,255,0.0)');
+  g.fillStyle = grad;
+  g.fillRect(0, 0, 128, 128);
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  return t;
+}

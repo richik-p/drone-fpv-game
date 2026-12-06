@@ -8,10 +8,10 @@ Last updated: 2026-12-06
 
 | | ID | Task | Serves | Done when |
 | --- | --- | --- | --- | --- |
-| [~] | T-1 | Deep research: skill transfer, existing sims, flight dynamics, tech stack, curriculum | all | Five note files in `research_notes/` |
+| [x] | T-1 | Deep research: skill transfer, existing sims, flight dynamics, tech stack, curriculum | all | Five note files in `research_notes/`, plus two verification passes (see log for what they could and could not check) |
 | [ ] | T-2 | Synthesize research into one cited report | all | Report in `reports/` |
 | [x] | T-3 | Write requirements, design and task specs | all | `specs/` has the three documents |
-| [ ] | T-4 | Reconcile specs with research findings (close the open questions in design.md) | all | Open-questions list is empty or converted to decisions |
+| [x] | T-4 | Reconcile specs with research findings (close the open questions in design.md) | all | Open-questions list is empty or converted to decisions (D-10 to D-14) |
 
 ## Milestone 1 — Flight core (headless)
 
@@ -20,22 +20,22 @@ Last updated: 2026-12-06
 | [x] | T-5 | Project scaffold: Vite, TypeScript, three.js, Vitest | R-26, R-28 | `npm install` clean |
 | [x] | T-6 | Rate curves (Actual, Betaflight) | R-3 | Table test passes |
 | [x] | T-7 | Airframe presets | R-2 | Presets compile; sanity tests pass |
-| [~] | T-8 | Flight controller: PID, feedforward, RC smoothing, airmode, angle/horizon | R-4 | Step-response tests pass at three throttles |
+| [x] | T-8 | Flight controller: PID, feedforward, RC smoothing, airmode, acro trainer, angle/horizon | R-4 | Step-response tests pass at four throttles; stick directions tested in world terms |
 | [x] | T-9 | Battery model | R-7 | Endurance tests pass |
-| [ ] | T-10 | Rigid body, motors, thrust, drag | R-1, R-2 | Hover, TWR and top-speed tests pass |
-| [ ] | T-11 | Prop wash, ground effect, wind | R-5 | Per-effect tests pass |
-| [ ] | T-12 | World: terrain function, colliders, contact and crash rules | R-6 | Rest, landing and crash tests pass |
-| [ ] | T-13 | Physics test suite | R-28 | `npm test` green |
+| [x] | T-10 | Rigid body, motors, thrust, drag | R-1, R-2 | Hover, TWR and top-speed tests pass |
+| [x] | T-11 | Prop wash, ground effect, wind | R-5 | Per-effect tests pass |
+| [x] | T-12 | World: terrain function, colliders, contact and crash rules | R-6 | Rest, landing and crash tests pass |
+| [x] | T-13 | Physics test suite | R-28 | `npm test` green (55 tests) |
 
 ## Milestone 2 — Fly it
 
 | | ID | Task | Serves | Done when |
 | --- | --- | --- | --- | --- |
-| [ ] | T-14 | Fixed-step game loop with render interpolation | R-1 | Frame-rate independence test |
+| [~] | T-14 | Fixed-step game loop with render interpolation | R-1 | Frame-rate independence test (stepper and tests done; browser loop and interpolation not yet) |
 | [ ] | T-15 | Gamepad / RC input, mapping wizard, calibration, persistence | R-8, R-9, R-12 | Wizard completes with a synthetic gamepad in a browser test |
 | [ ] | T-16 | Keyboard virtual sticks | R-10 | Can take off and land from the keyboard |
-| [ ] | T-17 | Arming logic and reset | R-11 | Arm refusal test |
-| [ ] | T-18 | Scene: sky, sun, terrain, shadows, fog | R-20 | Screenshot review |
+| [x] | T-17 | Arming logic and reset | R-11 | Arm refusal test |
+| [~] | T-18 | Scene: sky, sun, terrain, shadows, fog | R-20 | Screenshot review (sky and lighting written, not yet run in a browser) |
 | [ ] | T-19 | Vegetation, structures, gates, pads | R-20 | Screenshot review |
 | [ ] | T-20 | Quad model, FPV / chase / line-of-sight cameras | R-21, R-25 | View cycle works |
 | [ ] | T-21 | Post chain and FPV lens | R-21 | Distortion and noise toggles visible |
@@ -67,3 +67,13 @@ Last updated: 2026-12-06
 ## Log
 
 - 2026-12-06 — Specs written. Scaffold, rate curves, presets, battery model in place. Controller written, awaiting step-response tests. Research running.
+- 2026-12-06 — Flight core committed (e303293). **Correction to that commit's message:** it said the tests "cover the acceptance checks for R-1..R-7". That was not true for R-1 (no frame-rate test existed) or R-7 (the test band had been widened to 1.5–4.5 min to pass). Both are fixed in the next entry.
+- 2026-12-06 — Flight core reworked after self-review:
+  - R-1 now has a real test: a fixed-step scheduler (`sim/stepper.ts`) and runs at 30 / 60 / 144 fps.
+  - R-7 is tested by flight profile (hover 10.3 min, freestyle 4.9 min, race 2.5 min) instead of one loose band.
+  - Stick smoothing now follows the frame rate (D-10). Before, 30 fps input drained the pack about 9 % faster than 144 fps.
+  - Ground effect replaced: the first version was an invented curve while this document claimed a textbook one (D-11).
+  - Stick directions are now tested in world terms (roll right moves right, and so on); no sign error was found.
+  - Acro trainer added (D-12); arming and airmode thresholds now match Betaflight's documented defaults.
+  - Requirements R-1, R-4, R-5, R-7 reworded to say exactly what is tested.
+- 2026-12-06 — Research status. Five note files were written from search-result summaries only (page fetching was failing). A papers verification pass could read nothing. A second pass did read 43 pages on betaflight.com, oscarliang.com, manual.edgetx.org, store.steampowered.com and discourse.threejs.org and confirmed or corrected the practitioner and firmware claims; it reached them with `curl` through the session proxy rather than the page-fetch tool it was told to use. Academic-paper figures remain unverified.

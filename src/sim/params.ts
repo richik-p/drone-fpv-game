@@ -2,6 +2,25 @@
  * Physical parameters for the simulated airframes. All SI units.
  *
  * Body frame follows three.js: +X right, +Y up (thrust axis), -Z forward.
+ *
+ * PROVENANCE. Every airframe number in this file is an ESTIMATE of a typical
+ * value for its class. None is a measurement of a specific aircraft and none
+ * was read from a primary source: the research pass for this project could
+ * not open papers or thrust-stand databases (see specs/design.md, "Where the
+ * numbers come from"). What keeps the model honest is the test suite, which
+ * checks behaviour a pilot would recognise (hover throttle, thrust-to-weight,
+ * top speed, response time, endurance) rather than these inputs.
+ *
+ * The two exceptions, taken from the Betaflight firmware source by the
+ * research pass: the motor order / spin directions (quad-X, props in) and
+ * the 5.5 % DShot idle.
+ *
+ * For comparison, that research pass's own estimate for a 680 g 5-inch was:
+ * inertia 1.4e-3 / 1.9e-3 / 2.9e-3 (roll / pitch / yaw; ours are higher at
+ * 2.4e-3 / 2.9e-3 / 4.6e-3, the yaw value just above its 2.6-4.5e-3 range),
+ * 15.7 N per motor, 3250 rad/s, torque ratio 0.015 m, motor lag 30/40 ms.
+ * Because the controller derives its gains from these values, inertia changes
+ * how hard the motors work, not how quickly the quad answers the sticks.
  */
 
 export interface MotorLayout {

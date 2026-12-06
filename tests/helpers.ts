@@ -24,6 +24,7 @@ export function airborne(q: Quad, y = 30): void {
   q.armed = true;
   const hoverOmega = Math.sqrt((q.params.mass * 9.80665) / 4 / (q.params.maxThrust / q.params.maxOmega ** 2));
   q.motorOmega.fill(hoverOmega);
+  q.fc.engageAirmode();
 }
 
 export function run(q: Quad, world: World, seconds: number, pilot: (t: number) => Sticks, each?: (t: number) => void): void {

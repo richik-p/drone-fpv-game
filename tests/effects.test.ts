@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { airborne, flatWorld, makeQuad, run, sticks } from './helpers';
 import { World } from '../src/sim/world';
+import { FREESTYLE_5IN } from '../src/sim/params';
 
 describe('contacts', () => {
   it('rests on the ground without jitter or sinking', () => {
@@ -99,38 +100,59 @@ describe('contacts', () => {
 });
 
 describe('secondary effects', () => {
-  it('ground effect: hovering low needs less throttle than hovering high', () => {
-    const hoverThrottle = (alt: number, ge: boolean) => {
+  it('ground effect follows 1 + k (R/4z)^2: quantitatively, at two heights, and vanishes by 1 m', () => {
+    // Hover with a P-D altitude loop and report the mean motor command and the
+    // mean height actually held (the loop has a small steady-state offset).
+    const hover = (alt: number, ge: boolean) => {
       const w = flatWorld();
       const q = makeQuad({ mode: 'angle' });
       q.effects.groundEffect = ge;
       q.battery.infinite = true;
       airborne(q, alt);
-      let thr = 0.28;
-      let sum = 0;
+      let thr = 0.27;
+      let cmd = 0;
+      let agl = 0;
       let n = 0;
       run(
         q,
         w,
-        5,
+        6,
         () => {
           thr = Math.max(0, Math.min(1, 0.27 + (alt - q.pos.y) * 0.6 - q.vel.y * 0.2));
           return sticks(thr);
         },
         (t) => {
-          if (t > 3) {
-            sum += thr;
+          if (t > 4) {
+            cmd += (q.fc.motorOut[0]! + q.fc.motorOut[1]! + q.fc.motorOut[2]! + q.fc.motorOut[3]!) / 4;
+            agl += q.agl;
             n++;
           }
         },
       );
-      return sum / n;
+      expect(q.crashed).toBe(false);
+      return { cmd: cmd / n, agl: agl / n };
     };
-    const low = hoverThrottle(0.12, true);
-    const high = hoverThrottle(5, true);
-    const lowOff = hoverThrottle(0.12, false);
-    expect(low).toBeLessThan(high - 0.01);
-    expect(Math.abs(lowOff - high)).toBeLessThan(0.004);
+    const R = FREESTYLE_5IN.propDiameter / 2;
+    // Same constants as src/sim/quad.ts (GE_GAIN 3, GE_CAP 0.35, rotor 0.02 m above origin).
+    const gain = (agl: number) => 1 + Math.min(0.35, 3 * (R / (4 * Math.max(agl + 0.02, R / 2))) ** 2);
+
+    const free = hover(5, true);
+    expect(gain(free.agl)).toBeLessThan(1.0002);
+    for (const alt of [0.07, 0.14]) {
+      const low = hover(alt, true);
+      // Thrust goes with command squared, so the command needed scales with 1/sqrt(gain).
+      const predicted = free.cmd / Math.sqrt(gain(low.agl));
+      expect(low.cmd).toBeLessThan(free.cmd);
+      expect(Math.abs(low.cmd - predicted) / predicted).toBeLessThan(0.02);
+    }
+    // Close to the ground the cushion is worth several percent of thrust...
+    expect(gain(0.07)).toBeGreaterThan(1.08);
+    // ...and it is gone by a metre up.
+    const oneMetre = hover(1, true);
+    expect(Math.abs(oneMetre.cmd - free.cmd) / free.cmd).toBeLessThan(0.004);
+    // Switched off, low hover needs the same command as high hover.
+    const off = hover(0.07, false);
+    expect(Math.abs(off.cmd - free.cmd) / free.cmd).toBeLessThan(0.004);
   });
 
   it('prop wash: a vertical descent shakes the quad, a forward descent does not', () => {
@@ -187,32 +209,49 @@ describe('secondary effects', () => {
     expect(tired).toBeLessThan(fresh * 0.9);
   });
 
-  it('battery endurance: hover lasts 7-11 min, flat-out 1.5-4.5 min', () => {
+  it('battery endurance: hover 7-11 min, freestyle 3-5 min, race pace 2-3 min', () => {
     const w = flatWorld();
-    const q = makeQuad({ mode: 'angle' });
-    airborne(q, 30);
-    let cur = 0;
-    let n = 0;
-    run(q, w, 4, () => sticks(Math.max(0, Math.min(1, 0.28 + (30 - q.pos.y) * 0.25 - q.vel.y * 0.12))), (t) => {
-      if (t > 2) {
-        cur += q.battery.current;
-        n++;
-      }
-    });
-    const hoverMin = ((q.params.battery.capacityMah * 0.8) / 1000 / (cur / n)) * 60;
-    expect(hoverMin).toBeGreaterThan(7);
-    expect(hoverMin).toBeLessThan(11);
-    // Hard flying averages roughly 45% throttle with frequent punches.
-    const q2 = makeQuad({ mode: 'angle', angleLimit: 60 });
-    airborne(q2, 200);
-    cur = 0;
-    n = 0;
-    run(q2, w, 6, (t) => sticks(0.55 + 0.4 * Math.sin(t * 2.2), 0, 0.6), () => {
-      cur += q2.battery.current;
-      n++;
-    });
-    const hardMin = ((q2.params.battery.capacityMah * 0.8) / 1000 / (cur / n)) * 60;
-    expect(hardMin).toBeGreaterThan(1.5);
-    expect(hardMin).toBeLessThan(4.5);
+    const usable = (q: ReturnType<typeof makeQuad>) => (q.params.battery.capacityMah * 0.8) / 1000;
+    const minutes = (mode: 'hover' | 'freestyle' | 'race') => {
+      const q = makeQuad({ mode: 'angle', angleLimit: 60 });
+      airborne(q, 300);
+      let cur = 0;
+      let thrSum = 0;
+      let n = 0;
+      run(
+        q,
+        w,
+        12,
+        (t) => {
+          if (mode === 'hover') return sticks(Math.max(0, Math.min(1, 0.28 + (300 - q.pos.y) * 0.25 - q.vel.y * 0.12)));
+          if (mode === 'freestyle') {
+            // Cruise a little above hover, with a 0.5 s punch to 90% every 4 s.
+            const punch = t % 4 < 0.5 ? 0.9 : 0;
+            return sticks(Math.max(punch, 0.31 + 0.07 * Math.sin(t * 1.3)), 0, 0.55);
+          }
+          // Race pace: throttle swinging 15-95%, mean 55%.
+          return sticks(0.55 + 0.4 * Math.sin(t * 2.2), 0, 0.6);
+        },
+        (t) => {
+          if (t > 2) {
+            cur += q.battery.current;
+            thrSum += q.fc.motorOut[0]!;
+            n++;
+          }
+        },
+      );
+      return { min: (usable(q) / (cur / n)) * 60, amps: cur / n };
+    };
+    const hover = minutes('hover');
+    const freestyle = minutes('freestyle');
+    const race = minutes('race');
+    expect(hover.min).toBeGreaterThan(7);
+    expect(hover.min).toBeLessThan(11);
+    expect(freestyle.min).toBeGreaterThan(3);
+    expect(freestyle.min).toBeLessThan(5);
+    expect(race.min).toBeGreaterThan(2);
+    expect(race.min).toBeLessThan(3);
+    expect(hover.amps).toBeLessThan(freestyle.amps);
+    expect(freestyle.amps).toBeLessThan(race.amps);
   });
 });
