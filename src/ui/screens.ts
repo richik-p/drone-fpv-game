@@ -151,7 +151,7 @@ export function menuScreen(m: MenuModel, a: MenuActions): HTMLElement {
       btn('Before your first real pack', a.checklist, { small: 'checklist' }),
       btn('Full screen', a.fullscreen, { quiet: true, small: 'F' }),
     ),
-    h('p', { class: 'label' }, 'A work of fiction. Progress is kept in this browser only.'),
+    h('p', { class: 'label' }, 'Progress is kept in this browser only.'),
   );
 
   const side = h('div', { class: 'school' });
