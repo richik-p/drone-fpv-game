@@ -145,6 +145,10 @@ Asked for and not done: a pass on how the trees themselves are drawn. "Better re
 | R-56 | A flight is never lost to a bad connection: it waits in the browser and is sent later, across reloads | Uploader tests (no connection, 5xx, a database not yet set up); browser run goes offline, reloads and comes back |
 | R-57 | The game's public key can add pilots, flights and recordings and read the leaderboard, and can do nothing else: recordings are private to the lab | `tests/schema.test.ts` runs the real script in Postgres and tries each thing as the public role |
 | R-58 | A public leaderboard: each pilot's best completed flight of each operation | Browser run; the view's columns are checked in the schema test |
+| R-59 | The lab can export the stored flights as a dataset: per flight, a NumPy table of state, goal and action at 50 rows a second; an index with each pilot's attempt numbers, outcomes and scores; a data sheet | `tests/dataset.test.ts`; `npm run export:selftest` runs the real export against a stand-in database and loads the tables with NumPy |
+| R-60 | Every exported flight is checked by flying it again from its controls, and the verdict is in the index | Tests: exact for a flight of this build; a tampered state track is found; an inexact flight is not flown |
+| R-61 | Strike stages are never exported: not their rows, not the 150 ms before them, and not an operation that is nothing else | Tests on a mixed operation, on an all-strike operation, and that every stage of every operation is one of the five known types |
+| R-62 | The secret key that the export needs is never in the game or the repository | It is read from an ignored file or the environment; the command refuses the public key and says where the secret one goes |
 
 ### Content limits
 

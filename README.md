@@ -194,7 +194,7 @@ Progress and settings are kept in the browser's local storage on your device.
 
 Checked here:
 
-- 373 automated tests (`npm test`): rate curves, step response, hover point,
+- 397 automated tests (`npm test`): rate curves, step response, hover point,
   top speed, battery endurance, prop wash, ground effect, wind, crash rules,
   frame-rate independence, stick directions, controller mapping, rates import,
   every scoring metric, gate logic, trick detection, progress, a scripted
@@ -206,8 +206,9 @@ Checked here:
   the tutorial's coach, the water and tree rules, and flight recording (the
   file format, and that a recording flown again from its controls is the same
   flight to the last digit), sending flights (order, retries, what is kept
-  and what is dropped), and the database script's access rules, run in a real
-  Postgres.
+  and what is dropped), the database script's access rules, run in a real
+  Postgres, and the export (tables, goals, the strike stages left out, the
+  re-fly check).
 - Browser runs in headless Chromium with software rendering: the tutorial from
   the pad to the landing with every instruction checked, the Easy assist flown
   with real key presses, every menu screen, the whole lesson flow, controller
@@ -221,6 +222,8 @@ Checked here:
 
 Not checked:
 
+- **The export against the real database.** It needs the lab's secret key, so
+  it has been run only against a stand-in (`npm run export:selftest`).
 - **Nobody has played the campaign by hand.** Par times, star thresholds and
   the strength of sentries and jammers are first guesses. Most operations have
   not been completed end to end, though tests show each task is possible.
@@ -310,6 +313,43 @@ Each writes screenshots to the folder you name and prints what it saw. Set
 `BASE_URL` to test another address, for example a `vite preview` of the build.
 `crash-shot.cjs` takes a scenario: `water`, `splash`, `splash-fpv`, `tree`,
 `brush`, `ground`, `wall`, `wall-hard` or `sounds`.
+
+## Exporting the recorded flights (for the lab)
+
+Flights of pilots who entered a pilot name are stored in the lab's Supabase
+project. To turn them into a dataset, on a machine with this repository and
+Node 22:
+
+1. Put the project's **secret** key in a file named `.env.export` next to
+   `package.json`:
+
+   ```
+   SUPABASE_SECRET_KEY=your-secret-key
+   ```
+
+   The file is ignored by git. The secret key can read and delete everything
+   in the project; it never goes in the game, the repository or a chat.
+
+2. Check the export works here, without touching the real database:
+
+   ```bash
+   npm run export:selftest
+   ```
+
+3. Export:
+
+   ```bash
+   npm run export
+   ```
+
+It writes `dataset/` (also ignored by git): `index.csv` with one line per
+flight, `flights/<id>.npy` with one NumPy table per flight (state, goal and
+action, 50 rows a second), `columns.json`, and a `README.md` that explains
+every column. Options: `--pilot`, `--task`, `--kind`, `--since`, `--limit`,
+`--out`, `--no-refly`, `--include-test`.
+
+Each flight is checked by flying it again from its recorded controls. Stages
+in which the task is to fly into a target are never exported.
 
 ## Safety
 

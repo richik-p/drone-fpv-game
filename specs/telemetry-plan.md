@@ -1,8 +1,10 @@
 # Plan: pilot accounts, flight telemetry and replay
 
-Status: **phases 0 and 1 are live (2026-12-07).** The owner ran
-`supabase/schema.sql`; the game sends flights to the real database and reads
-the leaderboard from it. Next: phase 3, the export for training.
+Status: **phases 0, 1 and 3 are built (2026-12-07).** The game sends flights
+to the owner's database and reads the leaderboard from it. The export runs on
+the owner's machine with the project's secret key; it has been run against a
+stand-in database, not yet against the real one. Phase 2 (ghosts of
+leaderboard flights) is not built.
 Requested by the owner on 2026-12-07: name-only accounts, a store of each
 player's control inputs, replay of a run for the player, and the same data
 kept "for ourselves" as input for drone-training work later.
@@ -277,6 +279,61 @@ Strike runs are still recorded for the player's own replay and score.
   leaderboard returned the pilot. The test pilots are named `zz-test-...`.
 - Not built: deleting one's own data (by request to the lab), keeping past
   runs to replay later, ghosts of leaderboard runs, the training export.
+
+## 9c. Phase 3 as built: the export
+
+Run on the lab's machine: `npm run export`. It needs the project's **secret**
+key, in a file `.env.export` (ignored by git) or the environment variable
+`SUPABASE_SECRET_KEY`. The key never goes in the game or the repository.
+
+For every flight in the database that passes the filter (pilot, task, kind,
+since, limit; test pilots `zz-test-...` are left out by default):
+
+1. download the recording and read it;
+2. **check it** by flying it again from its controls in the world rebuilt
+   from the game's code (the map, plus the solid parts of the lesson or
+   operation), and compare with the stored positions: `exact` (2 mm),
+   `close` (0.5 m), `diverged`, or `skipped`. A check, not a filter: flights
+   from other browser engines or other builds are expected not to be exact,
+   and their stored state is still what happened;
+3. work out **the goal** at each moment from the operation's definition and
+   the notes in the recording: the next marker, the next landing circle, the
+   pad when returning, the nearest thing still to be marked; none for
+   lessons, free flight and moving things;
+4. **leave out the strike stages**, with 150 ms before each, and the whole
+   flight when the operation has nothing else. An operation this build does
+   not know is left out whole, because its strike stages cannot be told apart;
+5. write `flights/<id>.npy`: a float32 array, one row per state sample (50 a
+   second), 31 columns: time, episode, stage, state (position, attitude,
+   velocity, body rates, motors, battery, flags), goal, and the action (the
+   four sticks in force at that instant).
+
+Plus `index.csv` (every flight, with or without a table: pilot, **attempt
+number per pilot and task**, how it ended, score, crashes, the check's
+verdict, why it was left out), `columns.json`, and a `README.md` data sheet
+with units, frames, what the sticks mean in each assist, how to split
+episodes, and counts.
+
+A bad flight never stops an export: it is listed with the reason.
+
+**Checked:** 24 tests of the pieces (file format against NumPy's header rules,
+paging and filters, goals stepping through the tutorial's markers, strike
+stages gone with their margin, the re-fly verdicts, attempt numbering, every
+way a flight can be left out). `npm run export:selftest` flies scripted
+flights with the game's code, serves them from a stand-in database on the
+same machine, runs the real export, and checks the files, loading them with
+NumPy where Python has it: exact re-fly for all, shapes and row counts right,
+states finite, quaternions unit length. With a key that is not the secret one
+it reports that no flights came back and writes nothing.
+
+**Not checked: the real database with the real secret key**, which this
+session does not have and should not. Two things there rest on Supabase's
+documentation rather than on a test: that the secret key is accepted in the
+same two headers as the public one, and the address private files are
+downloaded from (the export tries both that the service has).
+
+Not built: pictures rendered from the recordings; goals for lessons; Parquet
+or other formats.
 
 ## 10. Phases
 

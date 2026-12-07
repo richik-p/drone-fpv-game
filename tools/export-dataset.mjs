@@ -1,0 +1,161 @@
+// Export the recorded flights from the lab's database as a dataset for training.
+//
+//   npm run export                       everything, into ./dataset
+//   npm run export -- --out dataset-dec  somewhere else (names starting with "dataset" are ignored by git)
+//   npm run export -- --pilot p001       one pilot
+//   npm run export -- --task first-light --since 2026-12-01
+//   npm run export -- --no-refly         skip the check that flies each flight again (faster)
+//
+// It needs the project's SECRET key, which can read everything and must never be
+// committed or put in the game. Give it in one of two ways:
+//   - a file named .env.export next to package.json, with the line
+//       SUPABASE_SECRET_KEY=your-secret-key
+//     (the file is ignored by git), or
+//   - the environment variable SUPABASE_SECRET_KEY.
+//
+// What it writes is described in the README.md it puts in the output folder.
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { dirname, join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { createServer } from 'vite';
+
+const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
+
+function parseArgs(argv) {
+  const out = { out: 'dataset', refly: true, includeTest: false };
+  for (let i = 0; i < argv.length; i++) {
+    const a = argv[i];
+    const next = () => {
+      const v = argv[++i];
+      if (v === undefined) throw new Error(`${a} needs a value`);
+      return v;
+    };
+    if (a === '--out') out.out = next();
+    else if (a === '--pilot') out.pilot = next().toLowerCase();
+    else if (a === '--task') out.task = next();
+    else if (a === '--kind') out.kind = next();
+    else if (a === '--since') out.since = new Date(next()).toISOString();
+    else if (a === '--limit') out.limit = Number(next());
+    else if (a === '--url') out.url = next().replace(/\/+$/, '');
+    else if (a === '--no-refly') out.refly = false;
+    else if (a === '--include-test') out.includeTest = true;
+    else if (a === '--help' || a === '-h') out.help = true;
+    else throw new Error(`unknown option ${a}`);
+  }
+  return out;
+}
+
+function secretKey() {
+  if (process.env.SUPABASE_SECRET_KEY) return process.env.SUPABASE_SECRET_KEY.trim();
+  const file = join(root, '.env.export');
+  if (!existsSync(file)) return null;
+  for (const line of readFileSync(file, 'utf8').split(/\r?\n/)) {
+    const m = /^\s*SUPABASE_SECRET_KEY\s*=\s*(.*)\s*$/.exec(line);
+    if (m) return m[1].replace(/^["']|["']$/g, '').trim() || null;
+  }
+  return null;
+}
+
+const HOW_TO_KEY = `
+The export needs your Supabase project's SECRET key.
+
+  1. In the Supabase dashboard open your project, then Project Settings, then API Keys.
+     Copy the secret key (it starts with "sb_secret_"; on older projects it is called "service_role").
+  2. Next to package.json, make a file named .env.export with this one line:
+
+       SUPABASE_SECRET_KEY=paste-the-key-here
+
+     The file is ignored by git. Do not put the key anywhere else: it can read and delete everything.
+`;
+
+export async function main(argv) {
+  let args;
+  try {
+    args = parseArgs(argv);
+  } catch (e) {
+    console.error(`${e.message}\nSee the top of tools/export-dataset.mjs for the options.`);
+    return 2;
+  }
+  if (args.help) {
+    console.log(readFileSync(fileURLToPath(import.meta.url), 'utf8').split('\n').filter((l) => l.startsWith('//')).map((l) => l.slice(3)).join('\n'));
+    return 0;
+  }
+  const key = secretKey();
+  if (!key) {
+    console.error(HOW_TO_KEY);
+    return 2;
+  }
+  if (key.startsWith('sb_publishable_')) {
+    console.error(`That is the publishable key, the one the game uses. It cannot read flights.\n${HOW_TO_KEY}`);
+    return 2;
+  }
+
+  // The game's own TypeScript, loaded through Vite: the same code that recorded the flights reads them.
+  const server = await createServer({ root, logLevel: 'error', server: { middlewareMode: true, hmr: false, watch: null }, appType: 'custom', optimizeDeps: { noDiscovery: true, include: [] } });
+  try {
+    const ds = await server.ssrLoadModule('/src/telemetry/dataset.ts');
+    const cfg = await server.ssrLoadModule('/src/telemetry/config.ts');
+    const build = (await server.ssrLoadModule('/src/telemetry/build.ts')).GAME_VERSION;
+    const src = { url: args.url ?? cfg.BACKEND.url, key, bucket: cfg.BACKEND.bucket };
+    const filter = { pilot: args.pilot, task: args.task, kind: args.kind, since: args.since, includeTest: args.includeTest, limit: args.limit };
+    const out = resolve(process.cwd(), args.out);
+    if (out.startsWith(root) && !/^dataset/.test(out.slice(root.length + 1))) {
+      console.log(`Note: ${args.out} is inside the repository and git does not ignore it. Do not commit it: it will hold pilots' flight data.`);
+    }
+
+    console.log(`Reading the list of flights from ${src.url} ...`);
+    const rows = await ds.listRuns(src, fetch, filter);
+    if (rows.length === 0) {
+      console.log('No flights came back. If the database has flights that pass the filter, check that the key in .env.export is the SECRET key: the publishable one is shown none.');
+      return 1;
+    }
+    console.log(`${rows.length} flights. Building the map ...`);
+    const arena = new ds.Arena();
+    const attempt = ds.attempts(rows);
+    mkdirSync(join(out, 'flights'), { recursive: true });
+
+    const index = [];
+    let bytes = 0;
+    const started = Date.now();
+    for (let i = 0; i < rows.length; i++) {
+      const row = rows[i];
+      const flight = await ds.exportFlight(row, attempt.get(row.id) ?? 1, src, fetch, arena, build, args.refly);
+      if (flight.file) {
+        writeFileSync(join(out, flight.index.file), flight.file);
+        bytes += flight.file.byteLength;
+      }
+      index.push(flight.index);
+      if ((i + 1) % 10 === 0 || i + 1 === rows.length) process.stdout.write(`\r  ${i + 1} / ${rows.length} flights`);
+    }
+    process.stdout.write('\n');
+
+    writeFileSync(join(out, 'index.csv'), ds.indexCsv(index));
+    writeFileSync(join(out, 'columns.json'), `${JSON.stringify(ds.COLUMNS, null, 2)}\n`);
+    writeFileSync(join(out, 'README.md'), ds.dataSheet(index, build, new Date().toISOString().slice(0, 10), filter));
+
+    const kept = index.filter((r) => r.file);
+    const count = (list, f) => list.filter(f).length;
+    console.log(`\nWrote ${out}`);
+    console.log(`  ${kept.length} flights with a table (${(bytes / 1e6).toFixed(1)} MB), ${index.length - kept.length} listed without one`);
+    console.log(`  ${new Set(kept.map((r) => r.pilot)).size} pilots; ${count(kept, (r) => r.completed)} completed, ${count(kept, (r) => !r.completed)} not`);
+    if (args.refly) console.log(`  re-fly check: ${count(kept, (r) => r.refly === 'exact')} exact, ${count(kept, (r) => r.refly === 'close')} close, ${count(kept, (r) => r.refly === 'diverged')} diverged, ${count(kept, (r) => r.refly === 'skipped')} not flown`);
+    const reasons = new Map();
+    for (const r of index) if (!r.file) reasons.set(r.left_out, (reasons.get(r.left_out) ?? 0) + 1);
+    for (const [why, n] of reasons) console.log(`  left out, ${n}: ${why}`);
+    console.log(`  ${((Date.now() - started) / 1000).toFixed(0)} s. Read ${join(args.out, 'README.md')} first.`);
+    console.log('\nThis folder holds pilots\' flight data. Keep it out of the repository and out of anything public.');
+    return 0;
+  } finally {
+    await server.close();
+  }
+}
+
+if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  main(process.argv.slice(2)).then(
+    (code) => process.exit(code),
+    (e) => {
+      console.error(`\nThe export stopped: ${e.message}`);
+      process.exit(1);
+    },
+  );
+}

@@ -1,0 +1,169 @@
+// Prove the export works on this machine without touching the real database.
+//
+// It flies a few scripted flights with the game's own code, serves them from a stand-in
+// database on this computer, runs the real export against that, and checks what comes out.
+//
+//   npm run export:selftest
+import { execFileSync } from 'node:child_process';
+import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs';
+import { createServer as createHttp } from 'node:http';
+import { tmpdir } from 'node:os';
+import { dirname, join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { gzipSync } from 'node:zlib';
+import { createServer } from 'vite';
+import { main } from './export-dataset.mjs';
+
+const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
+const SECRET = 'selftest-secret';
+let failures = 0;
+const check = (ok, text) => {
+  console.log(`${ok ? 'ok  ' : 'FAIL'} ${text}`);
+  if (!ok) failures++;
+};
+
+// ----- 1. flights, flown and recorded by the game's own code
+console.log('Flying scripted flights ...');
+const vite = await createServer({ root, logLevel: 'error', server: { middlewareMode: true, hmr: false, watch: null }, appType: 'custom', optimizeDeps: { noDiscovery: true, include: [] } });
+const rows = [];
+const files = new Map();
+let columns;
+try {
+  const ds = await vite.ssrLoadModule('/src/telemetry/dataset.ts');
+  const fx = await vite.ssrLoadModule('/tests/flights.ts');
+  const { encodeRun } = await vite.ssrLoadModule('/src/telemetry/run.ts');
+  const { runRow } = await vite.ssrLoadModule('/src/telemetry/upload.ts');
+  const build = (await vite.ssrLoadModule('/src/telemetry/build.ts')).GAME_VERSION;
+  columns = ds.COLUMNS.length;
+  const arena = new ds.Arena();
+  const basic = arena.mission('basic');
+  const add = (run, pilot, ended, minute) => {
+    const packed = gzipSync(Buffer.from(encodeRun(run)));
+    const row = { ...runRow(run, pilot, ended, packed.length, 'stkr.gz', 'chrome'), created_at: `2026-12-07T10:${String(minute).padStart(2, '0')}:30Z` };
+    rows.push(row);
+    files.set(row.file, packed);
+  };
+  const id = (n) => `5e1f7e57-0000-4000-8000-${String(n).padStart(12, '0')}`;
+  const at = (m) => `2026-12-07T10:${String(m).padStart(2, '0')}:00.000Z`;
+  // A pilot's first try at the tutorial, left half way; then a clean one. Another pilot. A free flight.
+  add(fx.flyOperation(arena.world, arena.scenery, basic, { id: id(1), seconds: 240, leaveAt: 20, sloppy: 1, startedAt: at(1), game: build }), 'p001', 'abandoned', 1);
+  add(fx.flyOperation(arena.world, arena.scenery, basic, { id: id(2), seconds: 240, startedAt: at(5), game: build }), 'p001', 'completed', 5);
+  add(fx.flyOperation(arena.world, arena.scenery, basic, { id: id(3), seconds: 240, sloppy: 0.5, startedAt: at(9), game: build }), 'fox_2', 'completed', 9);
+  add(fx.flyFree(arena.world, arena.scenery, { id: id(4), seconds: 8, startedAt: at(12), game: build }), 'fox_2', 'free', 12);
+  // An operation that is all strike: it must come out listed, with no table.
+  add(fx.flyOperation(arena.world, arena.scenery, arena.mission('blackout'), { id: id(5), seconds: 60, leaveAt: 6, startedAt: at(15), game: build }), 'p001', 'abandoned', 15);
+  // A test pilot: left out unless asked for.
+  add(fx.flyFree(arena.world, arena.scenery, { id: id(6), seconds: 5, startedAt: at(18), game: build }), 'zz-test-self', 'free', 18);
+  // A row whose recording is missing: the export must list it and carry on.
+  const lost = { ...rows[3], id: id(7), file: `fox_2/${id(7)}.stkr.gz`, created_at: '2026-12-07T10:20:30Z', started_at: at(20) };
+  rows.push(lost);
+} finally {
+  await vite.close();
+}
+console.log(`  ${rows.length} flights in the stand-in database, ${[...files.values()].reduce((s, f) => s + f.length, 0)} bytes of recordings`);
+
+// ----- 2. a stand-in for the database, on this computer only
+const asked = [];
+const http = createHttp((req, res) => {
+  const url = new URL(req.url, 'http://x');
+  asked.push(`${req.method} ${url.pathname}`);
+  const json = (code, body) => {
+    res.writeHead(code, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify(body));
+  };
+  // Like the real one: a key that is not the secret one is shown nothing.
+  const secret = req.headers.apikey === SECRET;
+  if (url.pathname === '/rest/v1/runs') {
+    if (!secret) return json(200, []);
+    let list = rows.slice();
+    for (const [k, v] of url.searchParams) {
+      if (k === 'username' && v === 'not.like.zz-test-*') list = list.filter((r) => !r.username.startsWith('zz-test-'));
+      else if (v.startsWith('eq.')) list = list.filter((r) => String(r[k]) === v.slice(3));
+      else if (v.startsWith('gte.')) list = list.filter((r) => r[k] >= v.slice(4));
+    }
+    list.sort((a, b) => (a.created_at < b.created_at ? -1 : 1));
+    const offset = Number(url.searchParams.get('offset') ?? 0);
+    return json(200, list.slice(offset, offset + Number(url.searchParams.get('limit') ?? 1000)));
+  }
+  if (url.pathname.startsWith('/storage/v1/object/runs/')) {
+    const f = secret ? files.get(decodeURIComponent(url.pathname.slice('/storage/v1/object/runs/'.length))) : undefined;
+    if (!f) return json(400, { statusCode: '404', error: 'not_found', message: 'Object not found' });
+    res.writeHead(200, { 'Content-Type': 'application/gzip' });
+    return res.end(f);
+  }
+  json(404, { message: 'not in the stand-in' });
+});
+await new Promise((r) => http.listen(0, '127.0.0.1', r));
+const base = `http://127.0.0.1:${http.address().port}`;
+
+// ----- 3. the real export, against it
+const out = mkdtempSync(join(tmpdir(), 'sticktime-export-'));
+try {
+  process.env.SUPABASE_SECRET_KEY = SECRET;
+  console.log('\nRunning the export ...');
+  const code = await main(['--url', base, '--out', out]);
+  check(code === 0, `the export finished (exit ${code})`);
+
+  const index = readFileSync(join(out, 'index.csv'), 'utf8').trim().split('\n');
+  const head = index[0].split(',');
+  const lines = index.slice(1).map((l) => Object.fromEntries(l.split(',').map((v, i) => [head[i], v])));
+  const by = (n) => lines.find((l) => l.id.endsWith(String(n).padStart(12, '0')));
+  check(lines.length === 6, `index.csv lists the 6 flights that are not a test pilot's (${lines.length})`);
+  check(!lines.some((l) => l.pilot.startsWith('zz-test-')), 'the test pilot is left out');
+  check(by(1).attempt === '1' && by(2).attempt === '2' && by(3).attempt === '1', `attempts are numbered per pilot and task: p001 ${by(1).attempt}, ${by(2).attempt}; fox_2 ${by(3).attempt}`);
+  check(by(1).ended === 'abandoned' && by(1).completed === 'false' && by(2).completed === 'true', 'the abandoned first try and the completed second are both there');
+  check(by(5).file === '' && /strike operation/.test(by(5).left_out), `the strike operation has no table: "${by(5).left_out}"`);
+  check(by(7).file === '' && /could not be downloaded/.test(by(7).left_out), `the flight with a missing recording is listed and did not stop the export`);
+  check([1, 2, 3, 4].every((n) => by(n).refly === 'exact'), `every flight flew again exactly: ${[1, 2, 3, 4].map((n) => `${by(n).refly} (${by(n).refly_error_m} m)`).join(', ')}`);
+
+  const flights = readdirSync(join(out, 'flights'));
+  check(flights.length === 4, `flights/ holds 4 tables (${flights.length})`);
+  let shapes = true;
+  for (const n of [1, 2, 3, 4]) {
+    const b = readFileSync(join(out, by(n).file));
+    const headerLength = b.readUInt16LE(8);
+    const shape = /'shape': \((\d+), (\d+)\)/.exec(b.subarray(10, 10 + headerLength).toString('latin1'));
+    const ok = b.subarray(1, 6).toString('latin1') === 'NUMPY' && shape && Number(shape[1]) === Number(by(n).rows) && Number(shape[2]) === columns && b.length === 10 + headerLength + Number(shape[1]) * columns * 4;
+    if (!ok) shapes = false;
+  }
+  check(shapes, `each table is rows x ${columns} float32, with the row count the index gives`);
+  check(existsSync(join(out, 'README.md')) && /never exported/.test(readFileSync(join(out, 'README.md'), 'utf8')), 'README.md is the data sheet');
+  check(JSON.parse(readFileSync(join(out, 'columns.json'), 'utf8')).length === columns, 'columns.json lists the columns');
+
+  // numpy, if this machine has it: the reader the files are meant for.
+  try {
+    const py = `
+import sys, json, numpy as np
+cols = [c["name"] for c in json.load(open(sys.argv[1] + "/columns.json"))]
+out = []
+for f in sys.argv[2:]:
+    a = np.load(sys.argv[1] + "/" + f)
+    assert a.dtype == np.float32 and a.ndim == 2 and a.shape[1] == len(cols), (a.dtype, a.shape)
+    state = a[:, cols.index("px"):cols.index("crashed") + 1]
+    act = a[:, cols.index("a_roll"):]
+    assert np.isfinite(state).all() and np.isfinite(act).all()
+    q = a[:, cols.index("qx"):cols.index("qw") + 1]
+    assert abs(np.linalg.norm(q, axis=1) - 1).max() < 1e-3
+    assert (np.diff(a[:, cols.index("t")]) > 0).all()
+    out.append("%dx%d" % a.shape)
+print(" ".join(out))
+`;
+    const shapesSeen = execFileSync('python3', ['-c', py, out, ...[1, 2, 3, 4].map((n) => by(n).file)], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
+    check(true, `numpy loads them: ${shapesSeen}; states and actions finite, quaternions unit length, time increasing`);
+  } catch (e) {
+    const text = String(e.stderr || e.message);
+    if (/No module named|ENOENT|not found/.test(text)) console.log('      (python3 with numpy is not on this machine: that check was skipped)');
+    else check(false, `numpy could not read the tables: ${text.trim().split('\n').pop()}`);
+  }
+
+  // And with the wrong key nothing comes out.
+  process.env.SUPABASE_SECRET_KEY = 'some-other-key';
+  console.log('\nRunning the export with a key that is not the secret one ...');
+  const denied = await main(['--url', base, '--out', join(out, 'denied')]);
+  check(denied === 1 && !existsSync(join(out, 'denied', 'index.csv')), 'it says no flights came back, and writes nothing');
+} finally {
+  http.close();
+  rmSync(out, { recursive: true, force: true });
+}
+console.log(failures ? `\nFAILED: ${failures}` : '\nPASS');
+process.exit(failures ? 1 : 0);
