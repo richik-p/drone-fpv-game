@@ -92,6 +92,21 @@ Last updated: 2026-12-07
 | --- | --- | --- | --- | --- |
 | [x] | T-48 | Third-person camera behind the drone, with an aim mark, a View setting, and a View choice on briefings and in Free flight | R-38 | Seen in the browser: flight, a turn, a wall behind the drone; briefing buttons stay on screen at 1280x720 and 1100x560 |
 
+## Milestone 8 — Easier, clearer, more alive (requested 2026-12-07)
+
+| | ID | Task | Serves | Done when |
+| --- | --- | --- | --- | --- |
+| [x] | T-49 | Easy assist: height hold on self-levelling; default; offered once to existing pilots | R-39 | 21 tests; flown with real key presses in a browser run |
+| [x] | T-50 | Throttle curve for the manual assists, with a slider in Settings | R-40 | Default 45 percent around the airframe's hover point |
+| [x] | T-51 | Tutorial coach, its card on the HUD, and the campaign's unlock rule for a tutorial | R-41 | 9 coach tests, 3 unlock tests; `tools/tutorial-test.cjs` passes |
+| [x] | T-52 | Basic Training mission and three operations through buildings (built by a second worker to the mission contract) | R-41, R-42 | 93 data tests against the real map |
+| [x] | T-53 | Sight line for marking checked up to the target's surface | R-43 | Test with a wall one metre in front of a target |
+| [x] | T-54 | Title screen, Operations and Flight school screens, "How it works" page, button style (built by a second worker) | R-44, R-45 | Screens reviewed; browser checks pass through the new menus |
+| [x] | T-55 | Water as a surface, trees as trunk and foliage, crash events, effects and impact sounds, water shader (built by a second worker) | R-46 to R-49 | 15 tests; pictures reviewed |
+| [x] | T-56 | Landing help in Easy; water as the floor for height hold; roofs and floors count as landed | R-39 | Tests for landings at up to 15 m/s over the ground, the lake, a roof |
+| [ ] | T-57 | A pass on how trees are drawn | R-20 | Not started. Asked for under "better rendering"; interaction was done first |
+| [~] | T-58 | Play-testing of the tutorial, the Easy assist and the three new operations by hand | all | **Not done.** Rates, landing help, star thresholds and sentry ranges are first guesses |
+
 ## Log
 
 - 2026-12-06 — Specs written. Scaffold, rate curves, presets, battery model in place. Controller written, awaiting step-response tests. Research running.
@@ -120,3 +135,8 @@ Last updated: 2026-12-07
 - 2026-12-07 — Third-person view added at the owner's request (R-38, D-25). Adding the View choice to the briefing pushed the Launch button off a 720-pixel-high window; the buttons of every card are now pinned to the bottom of the card. First run of the Pages workflow on GitHub: install, 245 tests and the build passed; the deploy step failed because Pages is not switched on yet (T-47).
 - 2026-12-07 — Owner opened the Pages address and got "page not found": Pages was still off. The workflow now tests every push and deploys from whichever branch is the default, so the one setting is all that is needed whether or not the default branch is changed first.
 - 2026-12-07 — Pages switched on by the owner; first deployment succeeded (run 47756019618, from the default branch). Not opened from this session: github.io is outside its network.
+
+- 2026-12-07 — Owner played the hosted game: could not hover (keyboard), asked for a tutorial, missions with progression and through buildings, an info page, a leaner title screen, sound effects, and more realistic crashes, water and trees. Requirements R-39 to R-49; decisions D-26 to D-34.
+- 2026-12-07 — Work split four ways: the Easy assist, the tutorial coach and all merging in the main checkout; missions, menus, and crash/water/trees each by a second worker in its own git worktree, to written file ownership. Merges: missions clean; menus two small conflicts in the briefing header; crash work clean. One test broke at each merge and was a real question each time (does the operation after a tutorial start open; do assists pay a bonus or a penalty; does the water give a ground cushion).
+- 2026-12-07 — Shipped in four deploys so the owner could fly sooner: Easy assist; tutorial and missions; menus; crashes, water and trees. 334 tests pass.
+- 2026-12-07 — Reported by the workers and not fixed: the tree-drawing pass was not started (T-57); tree shake and sparks were not seen in a still picture; the new sounds have not been heard by anyone; the water's extra cost is the same on every quality level; `keyboard-test.cjs` and `radio-test.cjs` were changed for the new settings and not re-run.

@@ -74,8 +74,13 @@ export interface VerticalState {
   /** Cosine of the tilt away from upright. */
   upY: number;
   onGround: boolean;
-  /** Height of the ground under the quad and just ahead of it (world Y), whichever is higher. */
+  /** Height of the ground or water under the quad and just ahead of it (world Y), whichever is higher. */
   floor: number;
+  /** Height above the ground or water directly under the quad (m). */
+  agl: number;
+  /** Speed over the ground along the nose and to the right of it (m/s). */
+  vForward: number;
+  vRight: number;
 }
 
 export const DEFAULT_CONTROLLER_CONFIG: ControllerConfig = {
@@ -103,6 +108,16 @@ export const ALT_HOLD_MIN_HEIGHT = 1.2;
 const ALT_HOLD_AVOID_RATE = 9;
 /** Most the quad tilts in the Easy assist (deg). */
 export const EASY_ANGLE_LIMIT = 30;
+/**
+ * Landing help in height hold. Below this height, while the pilot is holding
+ * the descent, the controller takes the speed over the ground off and slows
+ * the descent, so that a touchdown made while still moving does not tip the
+ * quad over. Nothing like it exists on an FPV quad.
+ */
+const LANDING_HEIGHT = 3;
+/** Tilt used to brake, per m/s of speed over the ground (deg), and the most of it (deg). */
+const LANDING_BRAKE_GAIN = 7;
+const LANDING_BRAKE_MAX = 22;
 const GRAVITY = 9.80665;
 
 const DEG = Math.PI / 180;
@@ -310,6 +325,8 @@ export class FlightController {
     if (cmd !== 0) {
       this.holdY = null;
       vyWanted = cmd > 0 ? cmd * cfg.climbRate : cmd * cfg.sinkRate;
+      // Flare: the last few metres of a descent are taken slowly, whatever the stick asks.
+      if (cmd < 0) vyWanted = Math.max(vyWanted, -(0.7 + Math.max(0, v.agl) * 1.1));
     } else {
       // Stick let go: hold the height the quad will have once it has stopped,
       // but never lower than a safe height over the ground it is flying toward.
@@ -361,8 +378,17 @@ export class FlightController {
 
     if (cfg.mode !== 'acro') {
       const lim = cfg.angleLimit;
-      const rollErr = sticks.roll * lim - att.roll / DEG;
-      const pitchErr = sticks.pitch * lim - att.pitch / DEG;
+      let rollWanted = sticks.roll * lim;
+      let pitchWanted = sticks.pitch * lim;
+      if (cfg.altHold && vert && sticks.throttle < 0.5 - ALT_HOLD_DEADBAND && vert.agl < LANDING_HEIGHT && !this.landed) {
+        // Coming down to land: the nearer the ground, the less the sticks tilt it and the more it brakes itself.
+        const k = 1 - Math.max(0, vert.agl) / LANDING_HEIGHT;
+        const brake = (v: number): number => Math.max(-LANDING_BRAKE_MAX, Math.min(LANDING_BRAKE_MAX, -v * LANDING_BRAKE_GAIN)) * k;
+        pitchWanted = pitchWanted * (1 - 0.8 * k) + brake(vert.vForward);
+        rollWanted = rollWanted * (1 - 0.8 * k) + brake(vert.vRight);
+      }
+      const rollErr = rollWanted - att.roll / DEG;
+      const pitchErr = pitchWanted - att.pitch / DEG;
       const lvlRoll = rollErr * cfg.levelGain;
       const lvlPitch = pitchErr * cfg.levelGain;
       if (cfg.mode === 'angle') {

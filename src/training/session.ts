@@ -106,6 +106,10 @@ function crashText(reason: Quad['crashReason']): string {
       return 'Upside down on the ground';
     case 'battery':
       return 'Battery empty';
+    case 'water':
+      return 'Went into the water';
+    case 'tree':
+      return 'Hit a tree';
     default:
       return 'Crashed';
   }

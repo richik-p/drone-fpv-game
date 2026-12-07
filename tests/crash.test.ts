@@ -49,6 +49,9 @@ describe('water', () => {
     const w = lake();
     const q = makeQuad({ mode: 'angle' });
     airborne(q, WATER_LEVEL + 0.4);
+    // The water gives the same cushion as the ground does (the quad's height is measured from the surface),
+    // which at this throttle would hold it just clear. The test is about the water rule, so take the cushion out.
+    q.effects.groundEffect = false;
     let depthAtCrash = NaN;
     run(q, w, 6, () => sticks(SINKING), () => {
       if (q.crashed && Number.isNaN(depthAtCrash)) depthAtCrash = WATER_LEVEL - (q.pos.y - 0.03);

@@ -143,6 +143,8 @@ export class Quad {
   onGround = false;
   /** True if any contact point touched a collider this step. */
   touchingObstacle = false;
+  /** True if a contact point is resting on top of a hard collider (a roof, a floor slab, a vehicle) this step. */
+  supported = false;
   /** 0..1 how deep the quad is in its own wake. */
   propWash = 0;
   /** Speed relative to the air (m/s). */
@@ -210,6 +212,7 @@ export class Quad {
     this.time = 0;
     this.foliage = 0;
     this.submerged = 0;
+    this.supported = false;
     this.wet = false;
     this.lastBrush = -1;
     this.lastKnock = -1;
@@ -262,17 +265,43 @@ export class Quad {
     this.gyroDeg.yaw = (GYRO[2] * 180) / Math.PI;
 
     const ground = world.heightAt(this.pos.x, this.pos.z);
-    this.agl = this.pos.y - ground;
+    // Over the lake, "the ground" for the pilot and for height hold is the water, not the lake bed.
+    const water = world.waterLevel ?? -Infinity;
+    const surface = ground > water ? ground : water;
+    this.agl = this.pos.y - surface;
     VERT.y = this.pos.y;
     VERT.vy = this.vel.y;
     VERT.upY = up.y;
-    VERT.onGround = this.onGround;
-    VERT.floor = ground;
+    // Standing on a roof, a floor or a vehicle counts as down, the same as standing on soil.
+    VERT.onGround = this.onGround || this.supported;
+    VERT.floor = surface;
+    VERT.agl = this.agl;
     if (this.fc.config.altHold) {
       // Height hold also looks a little way along the flight path, so rising ground is met with a climb.
       for (const t of LOOK_AHEAD) {
         const ahead = world.heightAt(this.pos.x + this.vel.x * t, this.pos.z + this.vel.z * t);
         if (ahead > VERT.floor) VERT.floor = ahead;
+      }
+      // Coming down: is there a roof or a floor under the quad, nearer than the ground? The landing help needs to know.
+      if (sticks.throttle < 0.4 && this.agl > 0.5) {
+        for (const d of PROBE_BELOW) {
+          if (d >= this.agl) break;
+          if (world.collide(this.pos.x, this.pos.y - d, this.pos.z, 0.12, contact, true)) {
+            VERT.agl = d - 0.2;
+            break;
+          }
+        }
+      }
+      // Speed over the ground in the frame of the heading, for the landing help.
+      const hx = fwd.x;
+      const hz = fwd.z;
+      const hl = Math.hypot(hx, hz);
+      if (hl > 1e-3) {
+        VERT.vForward = (this.vel.x * hx + this.vel.z * hz) / hl;
+        VERT.vRight = (this.vel.x * -hz + this.vel.z * hx) / hl;
+      } else {
+        VERT.vForward = 0;
+        VERT.vRight = 0;
       }
     }
     const cmds = this.fc.update(dt, sticks, GYRO, this.attitude, this.armed, VERT);
@@ -422,6 +451,7 @@ export class Quad {
     const p = this.params;
     this.onGround = false;
     this.touchingObstacle = false;
+    this.supported = false;
     this.lastImpact = 0;
 
     // Cheap broad phase: nothing nearby, nothing to do.
@@ -472,7 +502,10 @@ export class Quad {
       }
       if (depth <= 0) continue;
       if (isGround) this.onGround = true;
-      else this.touchingObstacle = true;
+      else {
+        this.touchingObstacle = true;
+        if (nrm.y > 0.7) this.supported = true;
+      }
 
       // Velocity of the contact point in world space.
       wWorld.copy(this.omega).applyQuaternion(q);
@@ -484,7 +517,8 @@ export class Quad {
         const impact = -vn;
         this.lastImpact = Math.max(this.lastImpact, impact);
         if (impact > this.maxImpact) this.maxImpact = impact;
-        if (isGround) groundImpact = Math.max(groundImpact, impact);
+        // Coming down onto the top of something hard (a roof, a floor slab) is a landing, judged like one on soil.
+        if (isGround || (tag < 0 && nrm.y > 0.7)) groundImpact = Math.max(groundImpact, impact);
         else obstacleImpact = Math.max(obstacleImpact, impact);
         if (impact > hit) {
           hit = impact;
@@ -675,9 +709,11 @@ export class Quad {
 
 const UP = new Vector3(0, 1, 0);
 const GYRO: [number, number, number] = [0, 0, 0];
-const VERT: VerticalState = { y: 0, vy: 0, upY: 1, onGround: false, floor: 0 };
+const VERT: VerticalState = { y: 0, vy: 0, upY: 1, onGround: false, floor: 0, agl: 0, vForward: 0, vRight: 0 };
 /** How far ahead height hold looks for rising ground (s of flight). */
 const LOOK_AHEAD = [0.5, 1, 1.5];
+/** Depths below the quad at which a descent in height hold looks for something to land on (m). */
+const PROBE_BELOW = [0.3, 0.55, 0.8, 1.1, 1.5, 2, 2.6, 3.2];
 const up = new Vector3();
 const fwd = new Vector3();
 const right = new Vector3();

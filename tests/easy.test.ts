@@ -173,6 +173,97 @@ describe('Easy assist: height hold', () => {
     expect(Math.abs(q.vel.y)).toBeLessThan(0.2);
   });
 
+  it('lands without tipping over when the descent is held while still moving', () => {
+    for (const speed of [3, 6, 10, 15]) {
+      for (const sideways of [false, true]) {
+        const w = flatWorld();
+        const q = makeQuad(EASY);
+        airborne(q, 4);
+        if (sideways) q.vel.set(speed, 0, 0);
+        else q.vel.set(0, 0, -speed);
+        // Hands off everything but the descent, as a beginner would.
+        run(q, w, 12, () => sticks(0));
+        const what = `${speed} m/s ${sideways ? 'sideways' : 'forward'}`;
+        expect(q.crashed, what).toBe(false);
+        expect(q.fc.landed, what).toBe(true);
+        expect(Math.hypot(q.vel.x, q.vel.z), what).toBeLessThan(0.3);
+        // Still the right way up.
+        expect(Math.abs(q.attitude.roll), what).toBeLessThan(0.3);
+        expect(Math.abs(q.attitude.pitch), what).toBeLessThan(0.3);
+      }
+    }
+  });
+
+  it('lands without tipping over with the forward key still held', () => {
+    const w = flatWorld();
+    const q = makeQuad(EASY);
+    airborne(q, 5);
+    run(q, w, 2, () => sticks(HOLD, 0, 1, 0));
+    // Descent and full forward together, all the way down.
+    run(q, w, 12, () => sticks(0, 0, 1, 0));
+    expect(q.crashed).toBe(false);
+    expect(q.onGround).toBe(true);
+  });
+
+  it('slows the last part of a descent', () => {
+    const w = flatWorld();
+    const q = makeQuad(EASY);
+    airborne(q, 10);
+    let atTwo = 0;
+    let touch = 0;
+    run(q, w, 12, () => sticks(0), () => {
+      if (atTwo === 0 && q.agl < 2) atTwo = -q.vel.y;
+      if (touch === 0 && q.onGround) touch = q.maxImpact;
+    });
+    expect(atTwo).toBeGreaterThan(1.5);
+    expect(q.maxImpact).toBeLessThan(1.5);
+  });
+
+  it('treats the lake as the ground: hands-off it stays above the water', () => {
+    const w = new World();
+    // Somewhere in the lake: the lowest ground on a coarse grid, which must be under water.
+    let wx = 0;
+    let wz = 0;
+    let low = Infinity;
+    for (let x = -450; x <= 450; x += 15) {
+      for (let z = -450; z <= 450; z += 15) {
+        const hgt = w.heightAt(x, z);
+        if (hgt < low) {
+          low = hgt;
+          wx = x;
+          wz = z;
+        }
+      }
+    }
+    expect(low).toBeLessThan(w.waterLevel - 0.5);
+    const q = makeQuad(EASY);
+    q.reset(wx, w.waterLevel + 0.6, wz);
+    q.armed = true;
+    q.fc.engageAirmode();
+    run(q, w, 5, () => sticks(HOLD));
+    expect(q.crashed).toBe(false);
+    // Height above the water, and at least the usual safe height.
+    expect(q.agl).toBeCloseTo(q.pos.y - w.waterLevel, 3);
+    expect(q.agl).toBeGreaterThan(1);
+  });
+
+  it('counts a roof as somewhere to land', () => {
+    const w = flatWorld();
+    // A flat roof 3 m up.
+    w.addBox({ cx: 0, cy: 2.85, cz: 0, hx: 4, hy: 0.15, hz: 4, yaw: 0 });
+    const q = makeQuad(EASY);
+    airborne(q, 6);
+    run(q, w, 10, () => sticks(0));
+    expect(q.crashed).toBe(false);
+    expect(q.pos.y).toBeGreaterThan(2.9);
+    expect(q.pos.y).toBeLessThan(3.3);
+    expect(q.fc.landed).toBe(true);
+    // And it stays there with the stick let go.
+    run(q, w, 2, () => sticks(HOLD));
+    expect(q.pos.y).toBeLessThan(3.3);
+    expect(q.fc.landed).toBe(true);
+  });
+
   it('takes off again after landing', () => {
     const w = flatWorld();
     const q = makeQuad(EASY);
