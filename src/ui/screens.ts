@@ -1051,6 +1051,19 @@ export function settingsScreen(settings: Settings, a: { changed(): void; close()
               ch();
             },
           ),
+          rangeField(
+            'Throttle curve',
+            'Flattens the manual throttle around the hover point, like throttle expo in Betaflight, so small stick movements make small changes in height. 0 is a straight line. Not used in Easy.',
+            0,
+            90,
+            5,
+            settings.throttleExpo,
+            (v) => `${v}%`,
+            (v) => {
+              settings.throttleExpo = v;
+              ch();
+            },
+          ),
         ),
         h(
           'div',
