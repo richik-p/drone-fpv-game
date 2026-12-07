@@ -149,6 +149,54 @@ export function insideTarget(t: TargetState, px: number, py: number, pz: number,
   return Math.abs(lx) <= s.hx + grow && Math.abs(ly) <= s.hy + grow && Math.abs(lz) <= s.hz + grow;
 }
 
+/**
+ * How far along a ray (origin o, unit direction d) the target's box begins, with the box grown by
+ * `grow` on every side. 0 if the ray starts inside it; the distance to the box's centre plane if
+ * the ray misses (callers aim at the centre, so that does not happen in practice).
+ */
+export function distanceToTarget(t: TargetState, ox: number, oy: number, oz: number, dx: number, dy: number, dz: number, grow: number): number {
+  const s = TARGET_SHAPE[t.def.kind];
+  const cs = Math.cos(t.heading);
+  const sn = Math.sin(t.heading);
+  // Ray in the box's own frame (the rotation `insideTarget` uses).
+  const rx = ox - t.x;
+  const rz = oz - t.z;
+  const o = [rx * cs - rz * sn, oy - (t.y + s.hy), rx * sn + rz * cs];
+  const d = [dx * cs - dz * sn, dy, dx * sn + dz * cs];
+  const h = [s.hx + grow, s.hy + grow, s.hz + grow];
+  let near = -Infinity;
+  let far = Infinity;
+  for (let i = 0; i < 3; i++) {
+    if (Math.abs(d[i]!) < 1e-9) {
+      if (Math.abs(o[i]!) > h[i]!) return Math.hypot(rx, oy - (t.y + s.hy), rz);
+      continue;
+    }
+    const a = (-h[i]! - o[i]!) / d[i]!;
+    const b = (h[i]! - o[i]!) / d[i]!;
+    near = Math.max(near, Math.min(a, b));
+    far = Math.min(far, Math.max(a, b));
+  }
+  if (near > far || far < 0) return Math.hypot(rx, oy - (t.y + s.hy), rz);
+  return Math.max(0, near);
+}
+
+/**
+ * The rule for marking: can a camera at (x, y, z) see the centre of this target?
+ * The line is checked up to where it meets the target's own box (which is solid when the target
+ * is parked) and no further. Stopping a fixed distance short of the centre would let a wall that
+ * stands close to the target go unseen.
+ */
+export function targetInSight(world: MissionWorld, t: TargetState, x: number, y: number, z: number): boolean {
+  const cy = t.y + TARGET_SHAPE[t.def.kind].hy;
+  const dx = t.x - x;
+  const dy = cy - y;
+  const dz = t.z - z;
+  const dist = Math.sqrt(dx * dx + dy * dy + dz * dz);
+  if (dist < 1e-3) return true;
+  const short = dist - distanceToTarget(t, x, y, z, dx / dist, dy / dist, dz / dist, SIGHT_RADIUS + 0.12);
+  return sightClear(world, x, y, z, t.x, cy, t.z, 0.5, short);
+}
+
 /** Solid parts a mission adds to the world: parked targets, lookout towers and jammer masts. */
 export function missionColliders(def: MissionDef, world: MissionWorld): MissionColliders {
   const out: MissionColliders = { boxes: [], capsules: [] };
@@ -583,9 +631,7 @@ export class MissionSession implements MissionRuntime {
         const k = this.targets.indexOf(t);
         if (this.sightAt[k] < 0 || this.clock - this.sightAt[k] >= TAG_SIGHT_INTERVAL) {
           this.sightAt[k] = this.clock;
-          // Stop short of the target's own box, which is solid when it is parked.
-          const short = Math.max(3, Math.hypot(shape.hx, shape.hz) + 0.4);
-          this.sightOk[k] = sightClear(this.world, pos.x, pos.y, pos.z, cx, cy, cz, 0.5, short);
+          this.sightOk[k] = targetInSight(this.world, t, pos.x, pos.y, pos.z);
         }
         aimed = this.sightOk[k];
       }

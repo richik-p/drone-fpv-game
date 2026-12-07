@@ -14,9 +14,10 @@ import {
   sightClear,
   STRIKE_CRASH_GROW,
   TAG_RANGE,
+  targetInSight,
 } from '../src/game/mission';
 import { buildMissions } from '../src/game/missions';
-import { ASSIST_INFO, TARGET_SHAPE, type MissionDef, type TargetDef } from '../src/game/missionTypes';
+import { ASSIST_INFO, TARGET_SHAPE, type MissionDef, type TargetDef, type TargetState } from '../src/game/missionTypes';
 import { addSceneryColliders, buildScenery, FIELD_CLEAR } from '../src/sim/map';
 import { WATER_LEVEL, World } from '../src/sim/world';
 
@@ -242,8 +243,6 @@ describe('the campaign fits the map', () => {
           const shape = TARGET_SHAPE[t.kind];
           const g = world.heightAt(t.x, t.z);
           const cy = g + shape.hy;
-          // The engine stops its sight line this far short, so the target's own body does not block it.
-          const short = Math.max(3, Math.hypot(shape.hx, shape.hz) + 0.4);
           let views = 0;
           let approaches = 0;
           for (const dist of [12, 20, 32, 48, 62]) {
@@ -255,7 +254,8 @@ describe('the campaign fits the map', () => {
                 const z = t.z + Math.sin(a) * dist;
                 const y = Math.max(world.heightAt(x, z) + up, cy);
                 if (blocked(x, y, z, 0.4)) continue;
-                if (sightClear(world, x, y, z, t.x, cy, t.z, 0.5, short)) views++;
+                // The engine's own rule for marking.
+                if (targetInSight(world, parked(t), x, y, z)) views++;
                 // A quad-sized body flying the same line, stopping at the target's surface.
                 const reach = Math.hypot(shape.hx, shape.hz) + 0.5;
                 const l = Math.hypot(t.x - x, cy - y, t.z - z);
@@ -274,8 +274,11 @@ describe('the campaign fits the map', () => {
   it('unlocks in order', () => {
     const map = new Map<string, string>();
     const store = new CampaignStore({ getItem: (k) => map.get(k) ?? null, setItem: (k, v) => void map.set(k, v) }, missions);
+    // The tutorial and the first operation are open from the start: the tutorial is offered, never required.
+    expect(missions[0]!.tutorial).toBe(true);
     expect(store.isUnlocked(missions[0]!)).toBe(true);
-    expect(store.isUnlocked(missions[1]!)).toBe(false);
+    expect(store.isUnlocked(missions[1]!)).toBe(true);
+    expect(store.isUnlocked(missions[2]!)).toBe(false);
   });
 });
 
@@ -336,12 +339,17 @@ function toSurface(t: TargetDef, dx: number, dz: number): number {
   return Math.min(lx > 1e-9 ? s.hx / lx : Infinity, lz > 1e-9 ? s.hz / lz : Infinity);
 }
 
+/** A target as the engine holds it while it stands still. */
+function parked(t: TargetDef): TargetState {
+  return { def: t, x: t.x, y: world.heightAt(t.x, t.z), z: t.z, heading: t.heading, active: true, done: false, destroyed: false, progress: 0 };
+}
+
 /**
  * Who can see a parked target, from points all round it out to marking range.
  * `engine` counts views the mission rules accept; `real` counts those that are
- * also clear all the way to the target's own surface. The rules stop checking
- * about 3 m short of the target's centre, so the two can differ when a thin
- * wall or a floor stands that close to it.
+ * also clear all the way to the target's own surface, worked out independently
+ * here. The rules once stopped checking about 3 m short of the target's centre,
+ * which let a thin wall or a floor that close go unseen; the two must now agree.
  */
 function whoSees(t: TargetDef, distances: number[]): { points: number; engine: number; real: number } {
   const s = TARGET_SHAPE[t.kind];
@@ -360,7 +368,7 @@ function whoSees(t: TargetDef, distances: number[]): { points: number; engine: n
         const y = Math.max(world.heightAt(x, z) + up, g + 0.5);
         if (blocked(x, y, z, 0.4)) continue;
         points++;
-        if (!sightClear(world, x, y, z, t.x, cy, t.z, 0.5, short)) continue;
+        if (!targetInSight(world, parked(t), x, y, z)) continue;
         engine++;
         const level = Math.hypot(t.x - x, t.z - z);
         const exit = toSurface(t, (x - t.x) / level, (z - t.z) / level) * (Math.hypot(level, cy - y) / level);

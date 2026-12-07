@@ -160,6 +160,19 @@ describe('Easy assist: height hold', () => {
     expect(climbed).toBeGreaterThan(8);
   });
 
+  it('catches itself if it leaves the ground while landed', () => {
+    const { q, w } = onThePad();
+    run(q, w, 1, () => sticks(HOLD));
+    expect(q.fc.landed).toBe(true);
+    // Knocked 6 m into the air with the stick at rest (in play: sliding off a roof, a blast).
+    q.pos.y += 6;
+    run(q, w, 4, () => sticks(HOLD));
+    expect(q.fc.landed).toBe(false);
+    expect(q.crashed).toBe(false);
+    expect(q.agl).toBeGreaterThan(1);
+    expect(Math.abs(q.vel.y)).toBeLessThan(0.2);
+  });
+
   it('takes off again after landing', () => {
     const w = flatWorld();
     const q = makeQuad(EASY);

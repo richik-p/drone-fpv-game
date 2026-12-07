@@ -154,6 +154,7 @@ export class FlightController {
   private climbI = 0;
   /** Has left the ground since arming. Until then, a quad at rest stays at rest. */
   private flown = false;
+  private offGround = 0;
   /** Motors at idle because the quad is sitting on the ground in height hold. */
   landed = false;
   /** Collective throttle sent to the mixer this step, 0..1 (for the OSD). */
@@ -241,6 +242,7 @@ export class FlightController {
     this.climbI = 0;
     this.landed = false;
     this.flown = false;
+    this.offGround = 0;
     this.throttleOut = 0;
     this.motorOut.fill(0);
     this.setpoint.roll = this.setpoint.pitch = this.setpoint.yaw = 0;
@@ -290,8 +292,10 @@ export class FlightController {
     // ground), and it latches, so the bounce of a touchdown does not turn
     // into a hover a hand's width up.
     if (!v.onGround) this.flown = true;
+    // Off the ground for longer than a bounce while "landed" (slid off an edge, knocked into the air): fly again.
+    this.offGround = v.onGround ? 0 : this.offGround + dt;
     if (this.landed) {
-      if (cmd > 0) this.landed = false;
+      if (cmd > 0 || this.offGround > 0.35) this.landed = false;
     } else if (v.onGround && (cmd < 0 || !this.flown)) {
       this.landed = true;
     }

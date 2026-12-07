@@ -12,15 +12,15 @@
 import type { Box, Capsule, WindConfig } from '../sim/world';
 import type { ResolvedLayout, SessionHud } from '../training/types';
 
-/** How much help the flight controller gives. More help scores less. */
+/** How much help the flight controller gives. Less help earns a bonus on the score. */
 export type Assist = 'easy' | 'angle' | 'limit' | 'acro';
 
 /** From most help to least. */
 export const ASSIST_ORDER: Assist[] = ['easy', 'angle', 'limit', 'acro'];
 
 export const ASSIST_INFO: Record<Assist, { label: string; multiplier: number; blurb: string }> = {
-  easy: { label: 'Easy', multiplier: 0.75, blurb: 'Holds its height and levels itself: push to climb, let go to hover. The way to start. A real FPV quad does neither.' },
-  angle: { label: 'Self-levelling', multiplier: 1, blurb: 'The quad levels itself when you let go, but the throttle is yours: nothing holds the height. A habit to drop before real flying.' },
+  easy: { label: 'Easy', multiplier: 1, blurb: 'Holds its height and levels itself: push to climb, let go to hover. The way to start. A real FPV quad does neither.' },
+  angle: { label: 'Self-levelling', multiplier: 1.1, blurb: 'The quad levels itself when you let go, but the throttle is yours: nothing holds the height. A habit to drop before real flying.' },
   limit: { label: 'Acro with tilt limit', multiplier: 1.25, blurb: 'Rate mode, but the quad cannot tip past 55 degrees.' },
   acro: { label: 'Full acro', multiplier: 1.5, blurb: 'Rate mode with nothing held back, as real FPV quads are flown.' },
 };

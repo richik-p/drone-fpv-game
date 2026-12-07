@@ -99,7 +99,7 @@ function run(s: MissionSession, q: Quad, seconds: number, dt = DT): void {
   for (let i = 0; i < n; i++) s.step(dt, q, STICKS);
 }
 
-function make(def: MissionDef, world = new World({ flat: 0 }), assist: Assist = 'angle', cameraTilt = 0) {
+function make(def: MissionDef, world = new World({ flat: 0 }), assist: Assist = 'easy', cameraTilt = 0) {
   const s = new MissionSession(def, world, { cameraTilt, assist });
   const q = makeQuad();
   place(q, def.launch.x, SPAWN_HEIGHT, def.launch.z, { armed: false, onGround: true });
@@ -333,6 +333,31 @@ describe('tagging', () => {
     // The blocked answer is kept for up to 50 ms after the jump, so a little under half.
     expect(s.targets[0].progress).toBeGreaterThan(0.44);
     expect(s.targets[0].progress).toBeLessThanOrEqual(0.5);
+  });
+
+  it('is blocked by a thin wall standing right next to the target', () => {
+    // The target is at (0, -40), half a truck long toward the camera. A wall one metre in front of
+    // its nose is inside the 3 m the sight check used to skip.
+    const world = new World({ flat: 0 });
+    const parked = mission({
+      targets: [target('truck', 'truck', 0, -40)],
+      stages: [{ type: 'tag', text: 'Mark', targets: ['truck'] }],
+    });
+    for (const b of missionColliders(parked, world).boxes) world.addBox(b);
+    const noseZ = -40 + TARGET_SHAPE.truck.hz;
+    world.addBox({ cx: 0, cy: 3, cz: noseZ + 1, hx: 6, hy: 3, hz: 0.1, yaw: 0 });
+    const hidden = make(parked, world);
+    place(hidden.q, 0, centreY, 0);
+    run(hidden.s, hidden.q, 1);
+    expect(hidden.s.targets[0].progress).toBe(0);
+    // From beside the wall, looking along it at the target, the view is clear.
+    const side = make(parked, world);
+    const sx = 14;
+    const sz = noseZ - 1;
+    // Heading is in radians: 0 faces -Z, positive turns left.
+    place(side.q, sx, centreY, sz, { heading: Math.atan2(sx, sz + 40) });
+    run(side.s, side.q, 0.6);
+    expect(side.s.targets[0].progress).toBeGreaterThan(0.3);
   });
 
   it('is not blocked by the parked target itself', () => {
@@ -907,7 +932,7 @@ describe('score sheet', () => {
   }
 
   it('adds up checkpoints, completion, time, spare drones and stealth', () => {
-    const r = fly('angle');
+    const r = fly('easy');
     expect(r.completed).toBe(true);
     const bonus = Math.round((60 - r.time) * 10);
     expect(bonus).toBeGreaterThan(590);
@@ -921,15 +946,18 @@ describe('score sheet', () => {
     expect(r.score).toBe(100 + 500 + bonus + 400 + 300);
     expect(r.stars).toBe(2);
     expect(r.spotted).toBe(false);
-    expect(r.assist).toBe('angle');
+    expect(r.assist).toBe('easy');
     expect(r.missionId).toBe('test');
     expect(r.isBest).toBe(false);
   });
 
   it('multiplies the total for flying with less help', () => {
-    const base = fly('angle');
+    // Easy is the base: the most help, and no bonus line at all.
+    const base = fly('easy');
     const baseScore = base.score;
-    for (const assist of ['limit', 'acro'] as const) {
+    expect(ASSIST_INFO.easy.multiplier).toBe(1);
+    expect(base.breakdown.some((b) => b.label === ASSIST_INFO.easy.label)).toBe(false);
+    for (const assist of ['angle', 'limit', 'acro'] as const) {
       const r = fly(assist);
       const info = ASSIST_INFO[assist];
       const last = r.breakdown[r.breakdown.length - 1];
@@ -941,7 +969,7 @@ describe('score sheet', () => {
   });
 
   it('pays less for a lost drone', () => {
-    const r = fly('angle', true);
+    const r = fly('easy', true);
     expect(r.dronesLost).toBe(1);
     expect(r.breakdown.find((b) => b.label === 'Drones in reserve')?.points).toBe(POINTS_PER_SPARE_DRONE);
     expect(r.stars).toBe(1);
