@@ -54,6 +54,17 @@ npm run build:single
 
 That writes `dist-single/index.html`.
 
+## Host it on GitHub Pages
+
+`.github/workflows/pages.yml` tests, builds and publishes the game every time
+`main` changes. It needs one setting, once: in the repository on GitHub, open
+**Settings**, then **Pages**, and under **Build and deployment** set **Source**
+to **GitHub Actions**. After the next run of the workflow the game is at
+`https://<your-user>.github.io/<repository>/`.
+
+A page hosted this way is an ordinary web page, so a gamepad or a radio works
+on it (which is not certain for an embedded page).
+
 ## Controls
 
 **Use a real radio if you have one.** That is the point of a trainer: your

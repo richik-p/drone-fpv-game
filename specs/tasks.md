@@ -80,6 +80,12 @@ Last updated: 2026-12-07
 | [x] | T-45 | Campaign HUD: score, drones, time, sentry meter, link strength, typed markers | R-33, R-34 | Seen in screenshots |
 | [~] | T-46 | Play-testing and balance | all | **Not done.** No operation has been flown by hand. A test shows every target can be seen or reached and every marker is clear, and operation 1 was completed in the browser by placing the quad at each task; operations 2 to 7 have not been completed end to end. Par times, star thresholds, sentry and jammer strengths are first guesses |
 
+## Milestone 6 — Public hosting (requested 2026-12-07)
+
+| | ID | Task | Serves | Done when |
+| --- | --- | --- | --- | --- |
+| [~] | T-47 | Deploy to GitHub Pages from `main` | R-26 | Workflow added and pushed. **Waiting on the owner:** Pages has to be switched on in the repository settings (source: GitHub Actions); this session is not allowed to change repository settings. Not yet seen live |
+
 ## Log
 
 - 2026-12-06 — Specs written. Scaffold, rate curves, presets, battery model in place. Controller written, awaiting step-response tests. Research running.
@@ -103,3 +109,5 @@ Last updated: 2026-12-07
 - 2026-12-07 — War-zone map and mission engine built. The mission engine and its tests were written by a second worker to a written contract (`game/missionTypes.ts`) while the map was built; its departures from the brief are listed in its tests and were accepted (finer line-of-sight sampling, lost drones disarmed by the engine).
 - 2026-12-07 — First screenshots showed part of the village under water, because the terrain dips there. Fixed in the terrain function (level ground under the village, roads banked above the water line) and covered by a test.
 - 2026-12-07 — Campaign wired into the game and checked in the browser. 244 tests pass. Not play-tested by hand (T-46).
+
+- 2026-12-07 — `main` created at the owner's request and holds the whole game. A GitHub Pages deploy workflow was added. Action versions were taken from the tags that exist today (checkout v7, setup-node v7, configure-pages v6, upload-pages-artifact v5, deploy-pages v5), not from memory.
