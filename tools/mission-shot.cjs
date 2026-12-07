@@ -11,7 +11,7 @@ const { chromium } = require('playwright');
   page.on('pageerror', (e) => console.log(`[pageerror] ${e.message}`));
   await page.addInitScript((q) => {
     try {
-      localStorage.setItem('sticktime.settings.v1', JSON.stringify({ quality: q, autoQuality: false, opsAssist: 'acro', showSticks: false }));
+      localStorage.setItem('sticktime.settings.v1', JSON.stringify({ quality: q, autoQuality: false, opsAssist: 'acro', freeAssist: 'acro', showSticks: false, schema: 2 }));
     } catch {}
   }, quality);
   await page.goto(process.env.BASE_URL || 'http://127.0.0.1:5173/', { waitUntil: 'load', timeout: 120000 });

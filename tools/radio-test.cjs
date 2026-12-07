@@ -17,7 +17,7 @@ const fs = require('fs');
   page.on('pageerror', (e) => logs.push(`[pageerror] ${e.message}`));
   await page.addInitScript(() => {
     try {
-      localStorage.setItem('sticktime.settings.v1', JSON.stringify({ quality: 'low', autoQuality: false }));
+      localStorage.setItem('sticktime.settings.v1', JSON.stringify({ quality: 'low', autoQuality: false, freeAssist: 'acro', schema: 2 }));
     } catch {}
     const pad = {
       id: 'Fake Radio TX16 Joystick (Vendor: 1209 Product: 4f54)',
@@ -57,8 +57,8 @@ const fs = require('fs');
   await page.goto((process.env.BASE_URL || 'http://127.0.0.1:5173/'), { waitUntil: 'load', timeout: 120000 });
   await page.waitForFunction(() => !!window.__sticktime, null, { timeout: 240000 });
   await page.waitForTimeout(2500);
-  console.log(`${stamp()} menu status: ${await page.evaluate(() => document.querySelector('.status')?.textContent)}`);
-  await page.click('.nav .btn:has-text("Controller setup")');
+  console.log(`${stamp()} menu status: ${await page.evaluate(() => document.querySelector(".chip")?.textContent)}`);
+  await page.click('.util .btn:has-text("Controller")');
   await page.waitForTimeout(800);
   await page.screenshot({ path: `${outDir}/r1-setup-idle.png` });
   await page.click('.actions .btn.primary');
@@ -96,7 +96,7 @@ const fs = require('fs');
   console.log(`${stamp()} saved profile: ${stored}`);
   await page.keyboard.press('Escape');
   await page.waitForTimeout(800);
-  console.log(`${stamp()} menu status: ${await page.evaluate(() => document.querySelector('.status')?.textContent)}`);
+  console.log(`${stamp()} menu status: ${await page.evaluate(() => document.querySelector(".chip")?.textContent)}`);
 
   // ---- fly with the radio: switch must be cycled, throttle low to arm
   await page.evaluate(() => window.__sticktime.debugStart(null));

@@ -27,6 +27,14 @@ export function h<K extends keyof HTMLElementTagNameMap>(tag: K, attrs?: Attrs |
   return el;
 }
 
+/** Create an SVG element, for the few drawings the menus need. Attributes are set as written. */
+export function svg(tag: string, attrs?: Record<string, string | number> | null, ...children: Child[]): SVGElement {
+  const el = document.createElementNS('http://www.w3.org/2000/svg', tag);
+  if (attrs) for (const [k, v] of Object.entries(attrs)) el.setAttribute(k, String(v));
+  add(el, children);
+  return el;
+}
+
 export function add(el: Element, children: Child[]): void {
   for (const c of children) {
     if (c === null || c === undefined || c === false) continue;

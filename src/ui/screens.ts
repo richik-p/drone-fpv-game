@@ -15,7 +15,7 @@ import { BEGINNER_RATES, DEFAULT_RATES, maxRate, type RatesProfile } from '../si
 import { importBetaflightRates } from '../sim/ratesImport';
 import { LESSONS, lessonsInStage, METRIC_INFO, STAGES, type ProgressStore } from '../training';
 import type { LessonDef, LessonProgress, LessonResult, Medal } from '../training/types';
-import { clear, h, lapClock, type Child } from './dom';
+import { clear, h, lapClock, svg, type Child } from './dom';
 
 // ------------------------------------------------------------------ shared bits
 
@@ -36,10 +36,23 @@ function medalChip(m: Medal, big = false, none = 'No medal'): HTMLElement {
   return h('span', { class: `medal ${m === 'none' ? '' : m}${big ? ' big' : ''}` }, m === 'none' ? none : m);
 }
 
-function btn(label: Child, onClick: () => void, opts: { primary?: boolean; quiet?: boolean; small?: string; disabled?: boolean } = {}): HTMLButtonElement {
+interface BtnOpts {
+  primary?: boolean;
+  quiet?: boolean;
+  /** Small print on the right: a key, a count. */
+  small?: string;
+  disabled?: boolean;
+  /** Two-digit position in a numbered list of choices, shown before the label. */
+  index?: string;
+  /** Compact size, for utility rows. */
+  compact?: boolean;
+}
+
+function btn(label: Child, onClick: () => void, opts: BtnOpts = {}): HTMLButtonElement {
   return h(
     'button',
-    { class: `btn${opts.primary ? ' primary' : ''}${opts.quiet ? ' quiet' : ''}`, type: 'button', onclick: onClick, disabled: opts.disabled === true },
+    { class: `btn${opts.primary ? ' primary' : ''}${opts.quiet ? ' quiet' : ''}${opts.compact ? ' sm' : ''}`, type: 'button', onclick: onClick, disabled: opts.disabled === true },
+    opts.index ? h('i', { class: 'ix', 'aria-hidden': 'true' }, opts.index) : null,
     h('span', null, label),
     opts.small ? h('small', null, opts.small) : null,
   );
@@ -73,28 +86,32 @@ function controllerStatus(c: ControllerStatus): HTMLElement {
   );
 }
 
-// ------------------------------------------------------------------ main menu
-
-export interface MenuModel {
-  progress: ProgressStore;
-  campaign: CampaignStore;
-  missions: MissionDef[];
-  controller: ControllerStatus;
-  nextLesson: LessonDef | null;
-  nextMission: MissionDef | null;
-  /** Which list the right-hand side shows. */
-  tab: 'ops' | 'school';
-}
-
-export interface MenuActions {
-  lesson(l: LessonDef): void;
-  mission(m: MissionDef): void;
-  tab(t: 'ops' | 'school'): void;
-  freeFlight(): void;
-  setup(): void;
-  settings(): void;
-  checklist(): void;
-  fullscreen(): void;
+/** One line on what the game is reading the sticks from. Pressing it opens Controller setup. */
+function controllerChip(c: ControllerStatus, onClick: () => void): HTMLElement {
+  let text = 'Keyboard';
+  let kind = '';
+  let detail = 'no controller';
+  if (c.blocked) {
+    text = 'Controllers blocked in this frame';
+    kind = ' warn';
+    detail = '';
+  } else if (c.name !== null) {
+    detail = deviceLabel(c.name);
+    if (c.needsSetup) {
+      text = 'Controller needs setup';
+      kind = ' warn';
+    } else {
+      text = c.source === 'radio' ? 'Radio ready' : 'Gamepad ready';
+      kind = ' ok';
+    }
+  }
+  return h(
+    'button',
+    { class: `chip${kind}`, type: 'button', onclick: onClick, title: 'Controller setup', 'aria-label': `${text}${detail ? `, ${detail}` : ''}. Open controller setup` },
+    h('i', { class: 'dot', 'aria-hidden': 'true' }),
+    h('span', null, text),
+    detail ? h('small', null, detail) : null,
+  );
 }
 
 function starRow(n: number, big = false): HTMLElement {
@@ -119,109 +136,388 @@ function rankCard(score: number): HTMLElement {
   );
 }
 
-export function menuScreen(m: MenuModel, a: MenuActions): HTMLElement {
+/**
+ * "Training" for the guided first flight, otherwise "Operation 3" (or
+ * "Operation 3 of 10"). The tutorial is not numbered, so operations count from 1.
+ */
+export function missionLabel(missions: readonly MissionDef[], def: MissionDef, withTotal = false): string {
+  if (def.tutorial) return 'Training';
+  let n = 0;
+  let total = 0;
+  for (const m of missions) {
+    if (m.tutorial) continue;
+    total++;
+    if (m === def) n = total;
+  }
+  return withTotal ? `Operation ${n} of ${total}` : `Operation ${n}`;
+}
+
+/** Header of a full-page list: Back on the left, what the page is, a count on the right. */
+function pageHead(eyebrow: string, title: string, count: string, back: () => void): HTMLElement {
+  return h(
+    'header',
+    { class: 'page-head' },
+    btn('Back', back, { compact: true, small: 'Esc' }),
+    h('div', { class: 'page-title' }, h('span', { class: 'label' }, eyebrow), h('h2', null, title)),
+    h('span', { class: 'count num' }, count),
+  );
+}
+
+// ------------------------------------------------------------------ title screen
+
+export interface TitleModel {
+  progress: ProgressStore;
+  campaign: CampaignStore;
+  missions: MissionDef[];
+  controller: ControllerStatus;
+  /** The first entry of the campaign that is open and not yet completed, or null when all are done. */
+  nextMission: MissionDef | null;
+}
+
+export interface TitleActions {
+  /** Open the briefing of the next entry (or the operations list when there is none). */
+  play(): void;
+  operations(): void;
+  school(): void;
+  freeFlight(): void;
+  setup(): void;
+  settings(): void;
+  info(): void;
+  fullscreen(): void;
+}
+
+export function titleScreen(m: TitleModel, a: TitleActions): HTMLElement {
   const passed = LESSONS.filter((l) => m.progress.get(l.id).bestMedal !== 'none').length;
   const stars = m.campaign.totalStars();
+  const score = m.campaign.totalScore();
+  const rank = rankFor(score);
+  const span = rank.next === null ? 1 : (score - rank.floor) / Math.max(1, rank.next - rank.floor);
+  const bar = h('i');
+  bar.style.width = `${Math.round(Math.max(0, Math.min(1, span)) * 100)}%`;
+  const next = m.nextMission;
+  const playLine = next ? (next.tutorial ? next.title : `${missionLabel(m.missions, next)}: ${next.title}`) : 'All operations complete';
+
+  const play = h(
+    'button',
+    { class: 'btn primary play', type: 'button', onclick: a.play },
+    h('span', { class: 'play-word' }, 'Play'),
+    h('small', null, playLine),
+    h('i', { class: 'play-mark', 'aria-hidden': 'true' }),
+  );
+
   const dock = h(
     'div',
     { class: 'dock' },
+    h('div', { class: 'brand' }, h('span', { class: 'label' }, 'FPV drone operations'), h('h1', null, 'Stick', h('span', null, 'time'))),
     h(
       'div',
-      { class: 'brand' },
-      h('span', { class: 'label' }, 'FPV drone operations'),
-      h('h1', null, 'Stick', h('span', null, 'time')),
-      h('p', null, 'Fly an FPV quad through a war-torn valley: scout, deliver, run the ruins and strike. Real flight physics underneath, and a flight school if you want to fly it properly.'),
+      { class: 'rank-mini', title: rank.next === null ? 'Top rank' : `Next rank at ${rank.next} points` },
+      h('span', { class: 'label' }, 'Rank'),
+      h('b', null, rank.name),
+      h('div', { class: 'progress' }, bar),
+      h('span', { class: 'num' }, rank.next === null ? String(score) : `${score} / ${rank.next}`),
     ),
-    controllerStatus(m.controller),
     h(
       'nav',
-      { class: 'nav' },
-      m.nextMission
-        ? btn(stars.earned === 0 ? `Start: ${m.nextMission.title}` : `Next operation: ${m.nextMission.title}`, () => a.mission(m.nextMission!), {
-            primary: true,
-            small: `${stars.earned} / ${stars.possible} stars`,
-          })
-        : btn('All operations complete', () => a.tab('ops'), { primary: true, small: `${stars.earned} / ${stars.possible} stars` }),
-      m.nextLesson
-        ? btn(`Flight school: ${m.nextLesson.title}`, () => a.lesson(m.nextLesson!), { small: `${passed} / ${LESSONS.length} passed` })
-        : btn('Flight school', () => a.tab('school'), { small: `${passed} / ${LESSONS.length} passed` }),
-      btn('Free flight', a.freeFlight, { small: 'no task' }),
-      btn('Controller setup', a.setup, { small: m.controller.needsSetup ? 'needed' : '' }),
-      btn('Settings', a.settings, { small: 'rates, camera, graphics' }),
-      btn('Before your first real pack', a.checklist, { small: 'checklist' }),
-      btn('Full screen', a.fullscreen, { quiet: true, small: 'F' }),
+      { class: 'nav', 'aria-label': 'Main' },
+      play,
+      btn('Operations', a.operations, { index: '01', small: `${stars.earned} / ${stars.possible} stars` }),
+      btn('Flight school', a.school, { index: '02', small: `${passed} / ${LESSONS.length} passed` }),
+      btn('Free flight', a.freeFlight, { index: '03', small: 'no task' }),
     ),
-    h('p', { class: 'label' }, 'Progress is kept in this browser only.'),
+    h(
+      'nav',
+      { class: 'util', 'aria-label': 'More' },
+      btn('Controller', a.setup, { compact: true }),
+      btn('Settings', a.settings, { compact: true }),
+      btn('How it works', a.info, { compact: true }),
+      btn('Full screen', a.fullscreen, { compact: true, small: 'F' }),
+    ),
+    controllerChip(m.controller, a.setup),
   );
 
-  const side = h('div', { class: 'school' });
-  side.append(
+  return h('div', { class: 'screen title' }, dock);
+}
+
+// ------------------------------------------------------------------ operations list
+
+export interface OperationsModel {
+  campaign: CampaignStore;
+  missions: MissionDef[];
+  nextMission: MissionDef | null;
+}
+
+export function operationsScreen(m: OperationsModel, a: { mission(m: MissionDef): void; back(): void }): HTMLElement {
+  const stars = m.campaign.totalStars();
+  const ops = m.missions.filter((q) => !q.tutorial).length;
+  const box = h('section', { class: 'stage' });
+  let n = 0;
+  for (const mission of m.missions) {
+    const p = m.campaign.get(mission.id);
+    const open = m.campaign.isUnlocked(mission);
+    if (!mission.tutorial) n++;
+    const isNext = mission === m.nextMission;
+    box.append(
+      h(
+        'button',
+        {
+          class: `lesson op${isNext ? ' next' : ''}`,
+          type: 'button',
+          disabled: !open,
+          'data-autofocus': isNext,
+          onclick: () => a.mission(mission),
+          title: open ? '' : 'Complete the one before this to open it',
+        },
+        h('span', { class: 'ix' }, mission.tutorial ? 'Training' : `Op ${String(n).padStart(2, '0')}`),
+        h('span', null, h('span', { class: 't' }, mission.title), h('br'), h('span', { class: 's' }, mission.summary)),
+        open ? starRow(p.bestStars) : h('span', { class: 'medal' }, 'Locked'),
+        h('span', { class: 'go' }, !open ? '' : p.bestScore > 0 ? `Best ${p.bestScore}` : 'Briefing'),
+      ),
+    );
+  }
+  return h(
+    'div',
+    { class: 'screen page' },
     h(
       'div',
-      { class: 'tabs', role: 'tablist' },
-      h('button', { class: `tab${m.tab === 'ops' ? ' on' : ''}`, type: 'button', role: 'tab', 'aria-selected': m.tab === 'ops', onclick: () => a.tab('ops') }, 'Operations'),
-      h('button', { class: `tab${m.tab === 'school' ? ' on' : ''}`, type: 'button', role: 'tab', 'aria-selected': m.tab === 'school', onclick: () => a.tab('school') }, 'Flight school'),
+      { class: 'page-col' },
+      pageHead('Brackenfield valley', 'Operations', `${stars.earned} / ${stars.possible} stars`, a.back),
+      rankCard(m.campaign.totalScore()),
+      box,
+      h('p', { class: 'note plain' }, `${ops} operations. Finish one to open the next. Score earns up to three stars each, and your total raises your rank.`),
     ),
   );
+}
 
-  if (m.tab === 'ops') {
-    side.append(rankCard(m.campaign.totalScore()));
-    const box = h('section', { class: 'stage' }, h('header', null, h('span', { class: 'idx' }, 'OPS'), h('h3', null, 'Brackenfield valley'), h('span', { class: 'outcome' }, `${m.missions.filter((q) => !q.tutorial).length} operations. Finish one to open the next.`), h('span', { class: 'count' }, `${stars.earned} / ${stars.possible}`)));
-    m.missions.forEach((mission, i) => {
-      const p = m.campaign.get(mission.id);
-      const open = m.campaign.isUnlocked(mission);
+// ------------------------------------------------------------------ flight school list
+
+export interface SchoolModel {
+  progress: ProgressStore;
+  /** The lesson to offer first, or null when the school is finished. */
+  nextLesson: LessonDef | null;
+}
+
+export function schoolScreen(m: SchoolModel, a: { lesson(l: LessonDef): void; checklist(): void; back(): void }): HTMLElement {
+  const passed = LESSONS.filter((l) => m.progress.get(l.id).bestMedal !== 'none').length;
+  const col = h(
+    'div',
+    { class: 'page-col' },
+    pageHead('Learn to fly acro', 'Flight school', `${passed} / ${LESSONS.length} passed`, a.back),
+    h(
+      'div',
+      { class: 'actions' },
+      m.nextLesson ? btn(`Continue: ${m.nextLesson.title}`, () => a.lesson(m.nextLesson!), { primary: true, small: 'Enter' }) : null,
+      btn('Before your first real pack', a.checklist, { small: 'checklist' }),
+    ),
+  );
+  STAGES.forEach((stage, i) => {
+    const sp = m.progress.stageProgress(i);
+    const box = h(
+      'section',
+      { class: 'stage' },
+      h(
+        'header',
+        null,
+        h('span', { class: 'idx' }, String(i + 1).padStart(2, '0')),
+        h('h3', null, stage.title),
+        h('span', { class: 'outcome' }, stage.outcome),
+        h('span', { class: 'count' }, `${sp.done} / ${sp.total}`),
+      ),
+    );
+    for (const l of lessonsInStage(i)) {
+      const p = m.progress.get(l.id);
+      const open = m.progress.isUnlocked(l);
       box.append(
         h(
           'button',
-          { class: 'lesson', type: 'button', disabled: !open, onclick: () => a.mission(mission), title: open ? '' : 'Complete the operation before this one to open it' },
-          open ? starRow(p.bestStars) : h('span', { class: 'medal' }, 'Locked'),
-          h('span', null, h('span', { class: 't' }, mission.tutorial ? `Training: ${mission.title}` : `${m.missions.slice(0, i + 1).filter((q) => !q.tutorial).length}. ${mission.title}`), h('br'), h('span', { class: 's' }, mission.summary)),
-          h('span', { class: 'go' }, !open ? 'Locked' : p.bestScore > 0 ? `Best ${p.bestScore}` : 'Briefing'),
+          { class: 'lesson', type: 'button', disabled: !open, onclick: () => a.lesson(l), title: open ? '' : `Earn ${l.unlock} on the lesson before this one to open it` },
+          medalChip(p.bestMedal, false, p.attempts > 0 ? 'Tried' : open ? 'New' : 'Locked'),
+          h('span', null, h('span', { class: 't' }, l.title), h('br'), h('span', { class: 's' }, l.summary)),
+          h('span', { class: 'go' }, open ? 'Briefing' : `Needs ${l.unlock}`),
         ),
       );
-    });
-    side.append(box);
-    side.append(h('p', { class: 'note plain' }, 'New to flying a quad? The flight school teaches it step by step, and its skills carry into every operation.'));
-  } else {
-    STAGES.forEach((stage, i) => {
-      const sp = m.progress.stageProgress(i);
-      const box = h(
-        'section',
-        { class: 'stage' },
-        h(
-          'header',
-          null,
-          h('span', { class: 'idx' }, String(i + 1).padStart(2, '0')),
-          h('h3', null, stage.title),
-          h('span', { class: 'outcome' }, stage.outcome),
-          h('span', { class: 'count' }, `${sp.done} / ${sp.total}`),
-        ),
-      );
-      for (const l of lessonsInStage(i)) {
-        const p = m.progress.get(l.id);
-        const open = m.progress.isUnlocked(l);
-        box.append(
-          h(
-            'button',
-            { class: 'lesson', type: 'button', disabled: !open, onclick: () => a.lesson(l), title: open ? '' : `Earn ${l.unlock} on the lesson before this one to open it` },
-            medalChip(p.bestMedal, false, p.attempts > 0 ? 'Tried' : open ? 'New' : 'Locked'),
-            h('span', null, h('span', { class: 't' }, l.title), h('br'), h('span', { class: 's' }, l.summary)),
-            h('span', { class: 'go' }, open ? 'Briefing' : `Needs ${l.unlock}`),
-          ),
-        );
-      }
-      side.append(box);
-    });
-  }
+    }
+    col.append(box);
+  });
+  return h('div', { class: 'screen page' }, col);
+}
 
-  return h('div', { class: 'screen' }, dock, side);
+// ------------------------------------------------------------------ how it works
+
+/** One stick of a radio, drawn with what each direction does and the key that does it. */
+function stickDiagram(title: string, up: [string, string], down: [string, string], left: [string, string], right: [string, string]): HTMLElement {
+  const key = (x: number, y: number, text: string): SVGElement =>
+    svg('g', null, svg('rect', { x: x - 15, y: y - 13, width: 30, height: 26, rx: 3, class: 'sd-key' }), svg('text', { x, y: y + 5, class: 'sd-keytext', 'text-anchor': 'middle' }, text));
+  const word = (x: number, y: number, text: string): SVGElement => svg('text', { x, y, class: 'sd-word', 'text-anchor': 'middle' }, text);
+  const drawing = svg(
+    'svg',
+    { viewBox: '0 0 300 252', role: 'img', 'aria-label': `${title}. Up: ${up[0]}, key ${up[1]}. Down: ${down[0]}, key ${down[1]}. Left: ${left[0]}, key ${left[1]}. Right: ${right[0]}, key ${right[1]}.` },
+    // the gate the stick moves in
+    svg('rect', { x: 98, y: 74, width: 104, height: 104, rx: 6, class: 'sd-gate' }),
+    svg('line', { x1: 150, y1: 82, x2: 150, y2: 170, class: 'sd-axis' }),
+    svg('line', { x1: 106, y1: 126, x2: 194, y2: 126, class: 'sd-axis' }),
+    svg('path', { d: 'M150 86 l-6 9 h12 z', class: 'sd-arrow' }),
+    svg('path', { d: 'M150 166 l-6 -9 h12 z', class: 'sd-arrow' }),
+    svg('path', { d: 'M110 126 l9 -6 v12 z', class: 'sd-arrow' }),
+    svg('path', { d: 'M190 126 l-9 -6 v12 z', class: 'sd-arrow' }),
+    svg('circle', { cx: 150, cy: 126, r: 9, class: 'sd-stick' }),
+    // what each direction does, and its key
+    word(150, 18, up[0]),
+    key(150, 46, up[1]),
+    key(150, 206, down[1]),
+    word(150, 244, down[0]),
+    word(50, 100, left[0]),
+    key(50, 126, left[1]),
+    word(250, 100, right[0]),
+    key(250, 126, right[1]),
+  );
+  return h('figure', { class: 'stickfig' }, drawing as unknown as HTMLElement, h('figcaption', null, title));
+}
+
+/** Key, what it does in Easy, what it does in the other assists. */
+const INFO_KEYS: [string, string, string][] = [
+  ['W / S', 'Climb and descend. Let go to hover.', 'Throttle up and down. It stays where you leave it.'],
+  ['A / D', 'Turn left and right.', 'Yaw left and right.'],
+  ['Arrow keys', 'Fly forward, back and sideways.', 'Pitch and roll.'],
+  ['X', 'Not needed.', 'Cut the throttle to zero.'],
+];
+
+const INFO_KEYS_COMMON: [string, string][] = [
+  ['Shift', 'Full stick instead of part, while held.'],
+  ['Enter', 'Start or stop the motors.'],
+  ['R', 'Reset to the pad.'],
+  ['C', 'Change the view: first person, third person, from the ground.'],
+  ['Esc or P', 'Pause.'],
+  ['F', 'Full screen.'],
+];
+
+export function infoScreen(a: { back(): void; setup(): void }): HTMLElement {
+  const sec = (title: string, ...children: Child[]): HTMLElement => h('section', { class: 'info-sec' }, h('h3', null, title), ...children);
+  const kbd = (text: string): HTMLElement => h('kbd', null, text);
+  return h(
+    'div',
+    { class: 'screen centered' },
+    h(
+      'div',
+      { class: 'card wide info' },
+      h(
+        'header',
+        null,
+        h('span', { class: 'label' }, 'How it works'),
+        h('h2', null, 'An FPV drone game with a flight school inside'),
+        h('p', null, 'You fly a small quadcopter through its own camera. The valley and everything in it are invented: no real places, no people.'),
+      ),
+      h(
+        'section',
+        { class: 'info-sec info-fly' },
+        h('h3', null, 'Flying a quad'),
+        h(
+          'div',
+          { class: 'stickrow' },
+          stickDiagram('Left stick: throttle and yaw', ['Up', 'W'], ['Down', 'S'], ['Turn left', 'A'], ['Turn right', 'D']),
+          stickDiagram('Right stick: pitch and roll', ['Forward', '↑'], ['Back', '↓'], ['Left', '←'], ['Right', '→']),
+        ),
+        h(
+          'ul',
+          null,
+          h('li', null, h('b', null, 'Throttle'), ' is power. More and the quad climbs, less and it sinks.'),
+          h('li', null, h('b', null, 'Yaw'), ' turns it on the spot.'),
+          h('li', null, h('b', null, 'Pitch'), ' tips the nose down to fly forward, up to slow or back away.'),
+          h('li', null, h('b', null, 'Roll'), ' tips it left or right to slide sideways.'),
+        ),
+      ),
+      h(
+        'div',
+        { class: 'info-grid' },
+        h(
+          'div',
+          { class: 'info-col' },
+          sec(
+            'Flight assists',
+            h(
+              'div',
+              { class: 'assists' },
+              ...ASSIST_ORDER.map((k) => {
+                const info = ASSIST_INFO[k];
+                return h('div', { class: 'assist' }, h('b', null, info.label), h('span', { class: 'num' }, `score x${info.multiplier}`), h('p', null, info.blurb));
+              }),
+            ),
+            h('p', { class: 'help' }, 'Choose one on a mission briefing or in Free flight. Start in Easy and take less help as it gets comfortable.'),
+          ),
+          sec(
+            'Keyboard',
+            h(
+              'div',
+              { class: 'table-wrap' },
+              h(
+                'table',
+                { class: 'metrics keys' },
+                h('thead', null, h('tr', null, h('th', null, 'Key'), h('th', null, 'In Easy'), h('th', null, 'In the other assists'))),
+                h(
+                  'tbody',
+                  null,
+                  ...INFO_KEYS.map(([k, easy, manual]) => h('tr', null, h('td', null, kbd(k)), h('td', null, easy), h('td', null, manual))),
+                  ...INFO_KEYS_COMMON.map(([k, what]) => h('tr', null, h('td', null, kbd(k)), h('td', { colspan: 2 }, what))),
+                ),
+              ),
+            ),
+          ),
+        ),
+        h(
+          'div',
+          { class: 'info-col' },
+          sec(
+            'Radio or gamepad',
+            h(
+              'ul',
+              null,
+              h('li', null, 'A radio plugged in by USB is the best way to fly. Choose joystick mode on the radio when it asks. A gamepad works too.'),
+              h('li', null, 'Move a stick or press a button so the browser can see the controller, then run Controller setup.'),
+              h('li', null, 'A gamepad stick springs back to the middle, so the middle is zero throttle and fully up is full.'),
+              h('li', null, 'If controllers are blocked, the game is embedded in another page. Open it in its own browser tab.'),
+              h('li', null, 'The keyboard is fine in Easy. In the other assists it is only good for a look around.'),
+            ),
+          ),
+          sec(
+            'Operations',
+            h(
+              'ul',
+              null,
+              h('li', null, h('b', null, 'Route: '), 'fly through the orange markers in order.'),
+              h('li', null, h('b', null, 'Mark: '), 'hold the centre of the picture on the target until its ring fills. In third person, use the aim ring. You need a clear view from within 70 metres.'),
+              h('li', null, h('b', null, 'Destroy: '), 'fly into the target. That drone is used up and the next one lifts from the launch point.'),
+              h('li', null, h('b', null, 'Deliver: '), 'land inside the circle and come to a stop.'),
+              h('li', null, h('b', null, 'Sentry posts '), 'shoot down a drone they can see for long enough. Buildings, trees and hills hide you.'),
+              h('li', null, h('b', null, 'Jammers '), 'break up the picture. Stay close to one for long and the link is lost.'),
+              h('li', null, 'Drones are limited. Score earns up to three stars per operation, and your total raises your rank.'),
+            ),
+          ),
+          sec(
+            'Flight school',
+            h('p', null, `${LESSONS.length} lessons in ${STAGES.length} stages, from a first hover to rolls, flips and race laps, flown in acro: the mode real FPV quads are flown in. Each lesson is scored on things that are measured and awards bronze, silver or gold.`),
+          ),
+          sec(
+            'Good to know',
+            h(
+              'ul',
+              null,
+              h('li', null, 'Progress and settings are kept in this browser only. There is no account.'),
+              h('li', null, 'Nobody has measured whether skills learned here carry over to a real quad.'),
+            ),
+          ),
+        ),
+      ),
+      h('div', { class: 'actions' }, btn('Back', a.back, { primary: true, small: 'Esc' }), btn('Controller setup', a.setup)),
+    ),
+  );
 }
 
 // ------------------------------------------------------------------ operations
 
 export function missionBriefingScreen(
   def: MissionDef,
-  index: number,
+  /** What to call it above the title: "Training", or "Operation 3 of 10" (see `missionLabel`). */
+  label: string,
   p: CampaignProgress,
   assist: Assist,
   controller: ControllerStatus,
@@ -302,7 +598,7 @@ export function missionBriefingScreen(
     h(
       'div',
       { class: 'card wide' },
-      h('header', null, h('span', { class: 'label' }, def.tutorial ? 'Training' : `Operation ${index}`), h('h2', null, def.title), h('p', null, def.summary)),
+      h('header', null, h('span', { class: 'label' }, label), h('h2', null, def.title), h('p', null, def.summary)),
       h(
         'div',
         { class: 'grid2' },
@@ -330,8 +626,9 @@ export function missionBriefingScreen(
             h('span', { class: 'lg jammer' }, 'Jammer'),
           ),
           h('h3', { style: 'margin-top:6px' }, 'Flight assist'),
-          assistRow,
-          assistNote,
+          // The guided first flight is always flown with the most help.
+          def.tutorial ? h('p', { class: 'help' }, `Flown in ${ASSIST_INFO.easy.label}: the drone holds its height and levels itself.`) : assistRow,
+          def.tutorial ? null : assistNote,
         ),
       ),
       p.attempts > 0 ? h('p', { class: 'label' }, `Best so far: ${p.bestScore} points, ${p.bestStars} of 3 stars, ${p.attempts} ${p.attempts === 1 ? 'attempt' : 'attempts'}`) : null,
@@ -360,7 +657,12 @@ export function missionDebriefScreen(
     h(
       'div',
       { class: 'card' },
-      h('header', null, h('span', { class: 'label' }, `After action  ${def.title}`), h('h2', null, r.completed ? 'Operation complete' : (r.failReason ?? 'Operation failed'))),
+      h(
+        'header',
+        null,
+        h('span', { class: 'label' }, `After action  ${def.title}`),
+        h('h2', null, r.completed ? (def.tutorial ? 'Training complete' : 'Operation complete') : (r.failReason ?? (def.tutorial ? 'Training not finished' : 'Operation failed'))),
+      ),
       h(
         'div',
         { class: 'result-head' },
@@ -465,11 +767,11 @@ export function briefingScreen(l: LessonDef, p: LessonProgress, controller: Cont
 
 export function pauseScreen(
   title: string,
-  kind: 'lesson' | 'mission' | 'free',
-  a: { resume(): void; restart(): void; settings(): void; setup(): void; quit(): void },
+  kind: 'lesson' | 'mission' | 'training' | 'free',
+  a: { resume(): void; restart(): void; settings(): void; setup(): void; info(): void; quit(): void },
 ): HTMLElement {
-  const restart = kind === 'lesson' ? 'Restart lesson' : kind === 'mission' ? 'Restart operation' : 'Back to the pad';
-  const quit = kind === 'lesson' ? 'Leave lesson' : kind === 'mission' ? 'Call off the operation' : 'Back to the menu';
+  const restart = kind === 'lesson' ? 'Restart lesson' : kind === 'mission' ? 'Restart operation' : kind === 'training' ? 'Restart training' : 'Back to the pad';
+  const quit = kind === 'lesson' ? 'Leave lesson' : kind === 'mission' ? 'Call off the operation' : kind === 'training' ? 'Leave training' : 'Back to the menu';
   return h(
     'div',
     { class: 'screen centered' },
@@ -484,9 +786,10 @@ export function pauseScreen(
         btn(restart, a.restart, { small: 'R' }),
         btn('Settings', a.settings),
         btn('Controller setup', a.setup),
+        btn('How it works', a.info),
         btn(quit, a.quit, { quiet: true }),
       ),
-      h('p', { class: 'note plain' }, 'Lower the throttle before you resume. The quad carries on exactly where it was.'),
+      h('p', { class: 'note plain' }, 'The quad carries on exactly where it was when you resume.'),
     ),
   );
 }
