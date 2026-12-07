@@ -9,7 +9,7 @@
 
 import * as THREE from 'three';
 import type { Warzone } from '../sim/warzone';
-import { fbm, FIELD_RADIUS, WATER_LEVEL, type World } from '../sim/world';
+import { fbm, FIELD_RADIUS, WATER_LEVEL, type WindConfig, type World } from '../sim/world';
 import { waterNormalTexture } from './textures';
 
 /** Tiling noise: R fine grain, G soft blotches, B streaks. Used for colour variation and bump. */
@@ -160,6 +160,31 @@ export const TERRAIN_COVER_GLSL = /* glsl */ `
   }
 `;
 
+/**
+ * How deep the water is over every terrain node, in metres (negative on dry
+ * land), so the water can be clear at the edge and dark in the middle and can
+ * find its own shoreline. Kept signed so it interpolates straight through the
+ * waterline between a wet node and a dry one.
+ */
+function waterDepthTexture(world: World): THREE.DataTexture {
+  const n = world.cells + 1;
+  const data = new Uint16Array(n * n);
+  for (let k = 0; k < n * n; k++) {
+    const d = Math.max(-4, Math.min(14, WATER_LEVEL - world.heights[k]!));
+    data[k] = THREE.DataUtils.toHalfFloat(d);
+  }
+  const tex = new THREE.DataTexture(data, n, n, THREE.RedFormat, THREE.HalfFloatType);
+  tex.wrapS = tex.wrapT = THREE.ClampToEdgeWrapping;
+  tex.magFilter = THREE.LinearFilter;
+  tex.minFilter = THREE.LinearFilter;
+  tex.generateMipmaps = false;
+  tex.needsUpdate = true;
+  return tex;
+}
+
+/** Ripple tiles across the water plane. */
+const WATER_TILES = 260;
+
 export class Terrain {
   readonly group = new THREE.Group();
   readonly ground: THREE.Mesh;
@@ -170,6 +195,12 @@ export class Terrain {
   readonly marks: THREE.Texture;
   private readonly waterNormal: THREE.Texture;
   private readonly waterTime = { value: 0 };
+  /** Where the second, larger set of ripples has drifted to (texture units). */
+  private readonly wideOffset = { value: new THREE.Vector2(0.31, 0.17) };
+  private readonly waterMat: THREE.MeshPhysicalMaterial;
+  /** Metres one ripple tile covers. */
+  private readonly tile: number;
+  private lastTime = 0;
 
   constructor(world: World, warzone: Warzone) {
     const detail = detailTexture();
@@ -182,38 +213,100 @@ export class Terrain {
     this.group.add(this.ground);
 
     this.waterNormal = waterNormalTexture();
-    this.waterNormal.repeat.set(260, 260);
+    this.waterNormal.repeat.set(WATER_TILES, WATER_TILES);
+    this.tile = (world.size * 1.02) / WATER_TILES;
     const waterMat = new THREE.MeshPhysicalMaterial({
-      color: 0x0f3338,
-      roughness: 0.1,
+      color: 0xffffff,
+      roughness: 0.085,
       metalness: 0,
       ior: 1.33,
-      reflectivity: 0.6,
       transparent: true,
-      opacity: 0.9,
+      // Nothing is hidden by the water for being below it: what sinks is drawn over it, faded with depth.
+      depthWrite: false,
+      opacity: 1,
       normalMap: this.waterNormal,
-      normalScale: new THREE.Vector2(0.24, 0.24),
-      envMapIntensity: 1.25,
+      normalScale: new THREE.Vector2(0.22, 0.22),
+      envMapIntensity: 1.05,
     });
-    // One ripple texture at one scale shows its repeat from the air. Blend a
-    // second, larger copy drifting another way, and let both fade with distance.
+    this.waterMat = waterMat;
+    const depth = waterDepthTexture(world);
+    const nodes = world.cells + 1;
+    // World x/z -> depth texture: node i sits at the centre of texel i.
+    const depthMap = new THREE.Vector2(1 / ((world.size / world.cells) * nodes), 0.5 / nodes + world.size / 2 / ((world.size / world.cells) * nodes));
+    // What makes it read as water:
+    //  - colour and clarity from depth: the bed shows through at the edge, the middle is dark;
+    //  - Fresnel: looking down you see into it, looking along it you see the sky;
+    //  - a line of foam that laps at the shore;
+    //  - ripples at two scales (one texture at one scale shows its repeat from the air), drifting downwind.
     waterMat.onBeforeCompile = (shader) => {
       shader.uniforms.uWaterTime = this.waterTime;
+      shader.uniforms.uWideOffset = this.wideOffset;
+      shader.uniforms.uDepth = { value: depth };
+      shader.uniforms.uDepthMap = { value: depthMap };
+      shader.vertexShader = shader.vertexShader
+        .replace('#include <common>', '#include <common>\nvarying vec2 vWaterXZ;')
+        .replace('#include <begin_vertex>', '#include <begin_vertex>\nvWaterXZ = (modelMatrix * vec4(position, 1.0)).xz;');
       shader.fragmentShader = shader.fragmentShader
-        .replace('#include <common>', '#include <common>\nuniform float uWaterTime;')
+        .replace(
+          '#include <common>',
+          `#include <common>
+          uniform float uWaterTime;
+          uniform vec2 uWideOffset;
+          uniform sampler2D uDepth;
+          uniform vec2 uDepthMap;
+          varying vec2 vWaterXZ;
+          float wAlpha = 1.0;
+          float wFoam = 0.0;`,
+        )
+        .replace(
+          '#include <map_fragment>',
+          `#include <map_fragment>
+          {
+            float wDepth = texture2D(uDepth, vWaterXZ * uDepthMap.x + uDepthMap.y).r;
+            // The waterline creeps in and out a little, and the foam along it is broken into patches.
+            vec3 wn = texture2D(normalMap, vWaterXZ * 0.047 + vec2(uWaterTime * 0.011, -uWaterTime * 0.007)).rgb;
+            float patchy = texture2D(normalMap, vWaterXZ * 0.53 + vec2(-uWaterTime * 0.017, uWaterTime * 0.012)).g;
+            float lap = 0.5 + 0.5 * sin(uWaterTime * 0.8 + vWaterXZ.x * 0.33 + vWaterXZ.y * 0.27);
+            float edge = wDepth - 0.04 * lap + (wn.r - 0.5) * 0.07;
+            float line = 1.0 - smoothstep(0.0, 0.13, edge);
+            float foam = line * smoothstep(0.38, 0.62, patchy + line * 0.3);
+            foam *= 1.0 - 0.6 * smoothstep(90.0, 400.0, length(vViewPosition));
+            // Water has next to no colour of its own: what comes back is the bed near the edge and a dark green further out.
+            vec3 shallow = vec3(0.022, 0.075, 0.062);
+            vec3 deep = vec3(0.004, 0.022, 0.030);
+            diffuseColor.rgb = mix(shallow, deep, smoothstep(0.0, 3.5, wDepth));
+            diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.62, 0.67, 0.66), foam);
+            wAlpha = max(mix(0.30, 0.97, smoothstep(0.0, 1.7, wDepth)), foam * 0.85);
+            wFoam = foam;
+          }`,
+        )
+        .replace(
+          '#include <roughnessmap_fragment>',
+          `#include <roughnessmap_fragment>
+          roughnessFactor = mix(roughnessFactor, 0.7, wFoam);`,
+        )
         .replace(
           '#include <normal_fragment_maps>',
           THREE.ShaderChunk.normal_fragment_maps.replace(
             'vec3 mapN = texture2D( normalMap, vNormalMapUv ).xyz * 2.0 - 1.0;',
             `vec3 mapN = texture2D( normalMap, vNormalMapUv ).xyz * 2.0 - 1.0;
             {
-              vec3 wide = texture2D( normalMap, vNormalMapUv * 0.19 + vec2( 0.31 - uWaterTime * 0.004, 0.17 + uWaterTime * 0.0027 ) ).xyz * 2.0 - 1.0;
+              vec3 wide = texture2D( normalMap, vNormalMapUv * 0.19 + uWideOffset ).xyz * 2.0 - 1.0;
               float wd = length( vViewPosition );
               float nearK = 1.0 - smoothstep( 30.0, 220.0, wd );
               float farK = 1.0 - smoothstep( 250.0, 1400.0, wd );
-              mapN = normalize( vec3( mapN.xy * nearK + wide.xy * 0.9 * farK, 1.0 ) );
+              mapN = normalize( vec3( mapN.xy * nearK + wide.xy * 0.65 * farK, 1.0 ) );
             }`,
           ),
+        )
+        .replace(
+          '#include <opaque_fragment>',
+          `{
+            // Seen from above the water is clear; seen along the surface it is a mirror.
+            float fres = pow(1.0 - saturate(dot(normal, normalize(vViewPosition))), 5.0);
+            diffuseColor.a = mix(wAlpha, 1.0, clamp(fres * 1.1 + 0.03, 0.0, 1.0));
+          }
+          #include <opaque_fragment>`,
         );
     };
     this.water = new THREE.Mesh(new THREE.PlaneGeometry(world.size * 1.02, world.size * 1.02), waterMat);
@@ -226,9 +319,23 @@ export class Terrain {
     this.group.add(buildHorizonRing(world));
   }
 
-  update(time: number): void {
-    this.waterNormal.offset.set(time * 0.006, time * 0.0035);
+  /** Move the water. Ripples run downwind and stand up with the wind; a calm lake still stirs a little. */
+  update(time: number, wind?: WindConfig): void {
+    const dt = Math.max(0, Math.min(0.1, time - this.lastTime));
+    this.lastTime = time;
     this.waterTime.value = time;
+    const speed = wind ? Math.min(12, wind.speed) : 0;
+    const heading = wind && wind.speed > 0 ? wind.heading : 0.6;
+    // The plane's v axis runs toward -Z, and a pattern moves the way its offset shrinks.
+    const ux = Math.cos(heading);
+    const uv = -Math.sin(heading);
+    const run = ((0.06 + 0.04 * speed) / this.tile) * dt;
+    const off = this.waterNormal.offset;
+    off.set((off.x - ux * run) % 1, (off.y - uv * run) % 1);
+    const wide = this.wideOffset.value;
+    wide.set((wide.x - ux * run * 0.19 * 0.55 + 0.0005 * dt) % 1, (wide.y - uv * run * 0.19 * 0.55 - 0.0003 * dt) % 1);
+    const chop = 0.17 + 0.021 * speed;
+    this.waterMat.normalScale.set(chop, chop);
   }
 }
 
@@ -403,6 +510,7 @@ function groundMaterial(detail: THREE.Texture, marks: THREE.Texture, size: numbe
         uniform float uField;
         float tRock = 0.0;
         float tShore = 0.0;
+        float tWet = 0.0;
         #define COVER_TEX(uv) texture2D(uDetail, uv)
         #define MARKS_TEX(uv) texture2D(uMarks, uv)
         ${TERRAIN_COVER_GLSL}`,
@@ -420,6 +528,12 @@ function groundMaterial(detail: THREE.Texture, marks: THREE.Texture, size: numbe
           vec3 col = cv.color;
           tRock = cv.rock;
           tShore = cv.shore;
+          // Just above the waterline the ground is wet: darker and a little shiny.
+          tWet = 1.0 - smoothstep(uWater + 0.03, uWater + 0.36 + (dM.g - 0.5) * 0.2, vTerrainPos.y);
+          col *= mix(1.0, 0.62, tWet);
+          // Under water the bed loses its red first, then everything, with depth.
+          float below = max(0.0, uWater - vTerrainPos.y);
+          col *= mix(vec3(1.0), vec3(0.16, 0.40, 0.36), 1.0 - exp(-below * 1.2));
 
           // Fine and medium grain, faded with distance so it never shimmers.
           float fine = mix(dN.r, 0.5, smoothstep(30.0, 150.0, viewDist));
@@ -434,7 +548,8 @@ function groundMaterial(detail: THREE.Texture, marks: THREE.Texture, size: numbe
         '#include <roughnessmap_fragment>',
         `#include <roughnessmap_fragment>
         roughnessFactor = mix(roughnessFactor, 0.84, tRock);
-        roughnessFactor = mix(roughnessFactor, 0.55, tShore * 0.6);`,
+        roughnessFactor = mix(roughnessFactor, 0.55, tShore * 0.6);
+        roughnessFactor = mix(roughnessFactor, 0.3, tWet * 0.75);`,
       );
   };
   // Bump detail should fade with distance; mipmaps of the bump texture do that.

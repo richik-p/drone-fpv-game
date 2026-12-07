@@ -254,17 +254,30 @@ export function buildScenery(world: World, seed = 7): Scenery {
 /** Trees further than this from the origin are scenery only (no collider). */
 export const TREE_COLLIDE_RADIUS = 520;
 
-export function treeColliders(t: TreeInst): Capsule[] {
-  const trunk: Capsule = { ax: t.x, ay: t.y, az: t.z, bx: t.x, by: t.y + t.height * 0.5, bz: t.z, r: 0.2 + t.height * 0.012 };
+/**
+ * A tree is a trunk and a crown. The trunk is hard all the way up into the
+ * crown. The crown is foliage: marked `soft`, so line of sight and clearance
+ * checks still see it as solid, while the quad can clip through its outer
+ * part. `index` identifies the tree to whoever is hit by it.
+ */
+export function treeColliders(t: TreeInst, index = -1): Capsule[] {
+  const r = 0.2 + t.height * 0.012;
+  const trunk: Capsule = { ax: t.x, ay: t.y, az: t.z, bx: t.x, by: t.y + t.height * 0.5, bz: t.z, r, tag: index };
   if (t.kind === 0) {
-    // Conifer: a tapering canopy approximated by two capsules.
+    // Conifer: a tapering canopy approximated by two capsules, on a stem that thins toward the top.
     return [
       trunk,
-      { ax: t.x, ay: t.y + t.height * 0.3, az: t.z, bx: t.x, by: t.y + t.height * 0.52, bz: t.z, r: t.radius * 0.72 },
-      { ax: t.x, ay: t.y + t.height * 0.6, az: t.z, bx: t.x, by: t.y + t.height * 0.9, bz: t.z, r: t.radius * 0.36 },
+      { ax: t.x, ay: t.y + t.height * 0.5, az: t.z, bx: t.x, by: t.y + t.height * 0.82, bz: t.z, r: r * 0.55, tag: index },
+      { ax: t.x, ay: t.y + t.height * 0.3, az: t.z, bx: t.x, by: t.y + t.height * 0.52, bz: t.z, r: t.radius * 0.72, soft: true, tag: index },
+      { ax: t.x, ay: t.y + t.height * 0.6, az: t.z, bx: t.x, by: t.y + t.height * 0.9, bz: t.z, r: t.radius * 0.36, soft: true, tag: index },
     ];
   }
-  return [trunk, { ax: t.x, ay: t.y + t.height * 0.56, az: t.z, bx: t.x, by: t.y + t.height * 0.78, bz: t.z, r: t.radius * 0.8 }];
+  return [
+    trunk,
+    // The stem carries on into the crown before it splits into boughs.
+    { ax: t.x, ay: t.y + t.height * 0.5, az: t.z, bx: t.x, by: t.y + t.height * 0.68, bz: t.z, r: r * 0.7, tag: index },
+    { ax: t.x, ay: t.y + t.height * 0.56, az: t.z, bx: t.x, by: t.y + t.height * 0.78, bz: t.z, r: t.radius * 0.8, soft: true, tag: index },
+  ];
 }
 
 export function addSceneryColliders(world: World, s: Scenery): void {
@@ -284,8 +297,9 @@ export function addSceneryColliders(world: World, s: Scenery): void {
   const extra = warzoneColliders(s.warzone);
   for (const b of extra.boxes) world.addBox(b);
   for (const c of extra.capsules) world.addCapsule(c);
-  for (const t of s.trees) {
+  for (let i = 0; i < s.trees.length; i++) {
+    const t = s.trees[i]!;
     if (Math.hypot(t.x, t.z) > TREE_COLLIDE_RADIUS) continue;
-    for (const c of treeColliders(t)) world.addCapsule(c);
+    for (const c of treeColliders(t, i)) world.addCapsule(c);
   }
 }

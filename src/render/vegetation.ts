@@ -585,7 +585,15 @@ interface WindUniforms {
   uTime: { value: number };
   /** x, z: unit direction the wind blows toward. w: sway in metres at the top of a tree. */
   uWind: { value: THREE.Vector3 };
+  /**
+   * Trees that have just been hit: x, z of the trunk, the time of the hit and
+   * its strength (0 = unused). The crown shakes and settles.
+   */
+  uShake: { value: THREE.Vector4[] };
 }
+
+/** How many trees can be shaking at once. */
+const SHAKES = 4;
 
 function treeMaterial(wind: WindUniforms): THREE.MeshStandardMaterial {
   const bark = barkTexture();
@@ -603,6 +611,7 @@ function treeMaterial(wind: WindUniforms): THREE.MeshStandardMaterial {
     shader.uniforms.uBark = { value: bark };
     shader.uniforms.uTime = wind.uTime;
     shader.uniforms.uWind = wind.uWind;
+    shader.uniforms.uShake = wind.uShake;
     shader.vertexShader = shader.vertexShader
       .replace(
         '#include <common>',
@@ -613,7 +622,8 @@ function treeMaterial(wind: WindUniforms): THREE.MeshStandardMaterial {
         varying float vLeaf;
         varying vec2 vBarkUv;
         uniform float uTime;
-        uniform vec3 uWind;`,
+        uniform vec3 uWind;
+        uniform vec4 uShake[${SHAKES}];`,
       )
       .replace(
         '#include <begin_vertex>',
@@ -631,6 +641,18 @@ function treeMaterial(wind: WindUniforms): THREE.MeshStandardMaterial {
           // Foliage flutters on top of that.
           float fl = sin(uTime * 4.7 + position.x * 7.0 + position.z * 9.0 + position.y * 23.0 + ph) * aSway * uWind.z * 0.22;
           vec3 off = vec3(lean.x + fl * 0.7, fl * 0.5, lean.y + fl * 0.6);
+          // Something has hit this tree: the crown whips and the leaves shiver, dying away.
+          for (int i = 0; i < ${SHAKES}; i++) {
+            vec4 sh = uShake[i];
+            float age = uTime - sh.z;
+            if (sh.w > 0.0 && age >= 0.0 && age < 5.0 && distance(org, sh.xy) < 0.75) {
+              float env = sh.w * exp(-age * 1.5);
+              float top = position.y * position.y;
+              off.x += sin(age * 13.0 + ph) * env * 0.32 * top;
+              off.z += cos(age * 11.0 + ph * 1.3) * env * 0.26 * top;
+              off += vec3(sin(age * 37.0 + position.x * 31.0), sin(age * 41.0 + position.z * 29.0), cos(age * 33.0 + position.y * 43.0)) * (env * aSway * 0.07);
+            }
+          }
           transformed += vec3(dot(im[0], off) / dot(im[0], im[0]), dot(im[1], off) / dot(im[1], im[1]), dot(im[2], off) / dot(im[2], im[2]));
         }
         #endif`,
@@ -694,7 +716,12 @@ export class Trees {
   private readonly chunks: Chunk[] = [];
   private lodDistance = 260;
   private readonly reach: number;
-  private readonly wind: WindUniforms = { uTime: { value: 0 }, uWind: { value: new THREE.Vector3(1, 0, 0.05) } };
+  private readonly wind: WindUniforms = {
+    uTime: { value: 0 },
+    uWind: { value: new THREE.Vector3(1, 0, 0.05) },
+    uShake: { value: Array.from({ length: SHAKES }, () => new THREE.Vector4(0, 0, -100, 0)) },
+  };
+  private nextShake = 0;
 
   constructor(trees: TreeInst[], worldSize: number) {
     const mat = treeMaterial(this.wind);
@@ -762,6 +789,30 @@ export class Trees {
 
   setLodDistance(d: number): void {
     this.lodDistance = d;
+  }
+
+  /**
+   * Shake the tree whose trunk stands at (x, z): `strength` 0..1, a brush of
+   * the leaves to a hit that broke something. The same tree hit again while
+   * it is still moving is shaken harder, not twice.
+   */
+  shake(x: number, z: number, strength: number): void {
+    const list = this.wind.uShake.value;
+    const now = this.wind.uTime.value;
+    const s = Math.max(0, Math.min(1, strength));
+    for (const v of list) {
+      if (v.w > 0 && Math.hypot(v.x - x, v.y - z) < 0.75 && now - v.z < 5) {
+        // Still moving from the last hit: keep the phase unless this one is clearly harder.
+        const left = v.w * Math.exp(-(now - v.z) * 1.5);
+        if (s > left * 1.25) {
+          v.z = now;
+          v.w = s;
+        }
+        return;
+      }
+    }
+    list[this.nextShake]!.set(x, z, now, s);
+    this.nextShake = (this.nextShake + 1) % SHAKES;
   }
 
   /** Pick detailed or cheap trees per chunk, and move the foliage with the wind. */

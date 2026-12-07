@@ -8,7 +8,7 @@ import { Quaternion, Vector3 } from 'three';
 import { Battery } from './battery';
 import { ALT_HOLD_ARM_MAX, FlightController, type ControllerConfig, type Sticks, type VerticalState } from './controller';
 import { AIR_DENSITY, GRAVITY, type QuadParams } from './params';
-import type { ContactOut, SimWorld } from './world';
+import type { ContactOut, FoliageOut, SimWorld } from './world';
 
 export interface EffectToggles {
   propWash: boolean;
@@ -17,7 +17,77 @@ export interface EffectToggles {
   wind: boolean;
 }
 
-export type CrashReason = 'obstacle' | 'ground' | 'flipped' | 'battery' | null;
+export type CrashReason = 'obstacle' | 'ground' | 'flipped' | 'battery' | 'water' | 'tree' | null;
+
+/** What the quad ran into, for whoever draws and sounds it. */
+export type ImpactSurface = 'ground' | 'hard' | 'tree' | 'water';
+
+/**
+ * Something the airframe touched this step. The simulation only reports it;
+ * dust, leaves, splashes and sounds are made elsewhere.
+ *  - impact: a knock against the ground, a wall or a trunk (hard or light)
+ *  - brush:  passing through foliage (repeats while it lasts)
+ *  - splash: meeting the water
+ */
+export interface QuadEvent {
+  type: 'impact' | 'brush' | 'splash';
+  surface: ImpactSurface;
+  x: number;
+  y: number;
+  z: number;
+  /** Unit vector away from what was hit. */
+  nx: number;
+  ny: number;
+  nz: number;
+  /** Closing speed for an impact, speed through the leaves or into the water otherwise (m/s). */
+  speed: number;
+  /** This is the hit that broke the quad. */
+  crash: boolean;
+  /** Index of the tree for trunks and foliage, else -1. */
+  tag: number;
+}
+
+// ----- foliage (thresholds chosen by flying into trees: tests/crash.test.ts)
+/** Radius of the airframe as the leaves see it (m). */
+const FOLIAGE_PROBE = 0.16;
+/** Depth into a crown, as a fraction of its radius, at which the foliage is at its thickest. */
+const FOLIAGE_FULL = 0.5;
+/** Drag in the thickest foliage: a rate (1/s) plus a part that grows with speed (1/m). */
+const FOLIAGE_DRAG = 1.2;
+const FOLIAGE_DRAG2 = 0.22;
+/** How hard twigs knock the airframe about (rad/s^2 per m/s of speed, in the thickest foliage). */
+const FOLIAGE_KNOCK = 8;
+/** Faster than this through foliage and the props do not survive (m/s). */
+export const FOLIAGE_BREAK_SPEED = 10;
+/** Deeper than this fraction of the crown's radius are boughs, not twigs... */
+export const FOLIAGE_CORE = 0.6;
+/** ...and hitting those faster than this breaks the quad (m/s). */
+export const FOLIAGE_CORE_SPEED = 3.5;
+/** A wreck falling through a crown is slowed this much (1/s in the thickest foliage). */
+const FOLIAGE_WRECK_DRAG = 1.6;
+
+// ----- water
+/** The underside of the frame is this far below the centre of mass (m). */
+const HULL_BELOW = 0.03;
+/** Depth of immersion at which the whole airframe is under (m). */
+const HULL_HEIGHT = 0.09;
+/** Underside this deep and the motors are in the water: the flight is over (m). */
+export const WATER_DROWN = 0.045;
+/** Meeting the surface faster than this, or sinking into it faster than WATER_SLAP_SINK, breaks the quad (m/s). */
+export const WATER_SLAP_SPEED = 9;
+export const WATER_SLAP_SINK = 3;
+/** Ground this close under the surface is a wet shore, not water (m). */
+const WATER_MIN_DEPTH = 0.12;
+/** Share of the wreck's weight the water carries. The rest sinks it. */
+const WATER_BUOYANCY = 0.88;
+/** Drag on a submerged wreck: a rate (1/s) plus a part that grows with speed (1/m). */
+const WATER_DRAG = 3.2;
+const WATER_DRAG2 = 5;
+const WATER_SPIN_DRAG = 7;
+/** Lift on a hull skimming the surface (1/m, times horizontal speed squared). */
+const WATER_PLANE = 1.6;
+/** Events kept if nobody reads them. */
+const MAX_EVENTS = 24;
 
 const MOTOR_EFFICIENCY = 0.72;
 /** Multiplier on the Cheeseman-Bennett term (1 = single rotor). Estimate. */
@@ -89,6 +159,15 @@ export class Quad {
   readonly attitude = { roll: 0, pitch: 0 };
   /** Body rates in pilot axes (deg/s). */
   readonly gyroDeg = { roll: 0, pitch: 0, yaw: 0 };
+  /** 0..1: how thick the foliage around the quad is (0 = clear air). */
+  foliage = 0;
+  /** 0..1: how much of the airframe is under water. */
+  submerged = 0;
+  /**
+   * Knocks, brushes and splashes since the list was last emptied. The game
+   * reads and empties it every frame; left alone it keeps only the newest few.
+   */
+  readonly events: QuadEvent[] = [];
 
   private readonly kT: number;
   private readonly invInertia: Vector3;
@@ -96,6 +175,11 @@ export class Quad {
   private readonly washNoise = new Float64Array(4);
   private invertedTime = 0;
   private lastTotalThrust = 0;
+  private readonly knock = [0, 0, 0];
+  private lastBrush = -1;
+  private lastKnock = -1;
+  /** The underside has touched the water and not yet come clear of it. */
+  private wet = false;
 
   constructor(params: QuadParams, controller: Partial<ControllerConfig> = {}) {
     this.params = params;
@@ -124,6 +208,13 @@ export class Quad {
     this.lastTotalThrust = 0;
     this.gForce = 1;
     this.time = 0;
+    this.foliage = 0;
+    this.submerged = 0;
+    this.wet = false;
+    this.lastBrush = -1;
+    this.lastKnock = -1;
+    this.knock[0] = this.knock[1] = this.knock[2] = 0;
+    this.events.length = 0;
     this.fc.reset();
     this.battery.reset();
   }
@@ -298,6 +389,10 @@ export class Quad {
     w.y += ((tqY - gy) / I.y) * dt;
     w.z += ((tqZ - gz) / I.z) * dt;
 
+    // ----- leaves and water
+    this.throughFoliage(dt, world);
+    this.throughWater(dt, world, ground);
+
     // ----- contacts
     this.resolveContacts(dt, world, ground);
 
@@ -332,7 +427,8 @@ export class Quad {
     // Cheap broad phase: nothing nearby, nothing to do.
     const reach = 0.35;
     const nearGround = this.pos.y - groundUnder < reach + 0.5;
-    const nearObstacle = world.collide(this.pos.x, this.pos.y, this.pos.z, reach, contact);
+    // Foliage is not a contact: see throughFoliage.
+    const nearObstacle = world.collide(this.pos.x, this.pos.y, this.pos.z, reach, contact, true);
     if (!nearGround && !nearObstacle) {
       this.invertedTime = 0;
       return;
@@ -345,6 +441,11 @@ export class Quad {
     const invM = 1 / p.mass;
     let obstacleImpact = 0;
     let groundImpact = 0;
+    const wasCrashed = this.crashed;
+    // The hardest knock of this step, for the event.
+    let hit = 0;
+    let hitSurface: ImpactSurface = 'ground';
+    let hitTag = -1;
 
     for (let i = 0; i < p.contactPoints.length; i++) {
       const cp = p.contactPoints[i]!;
@@ -362,10 +463,12 @@ export class Quad {
         depth = gPen * nrm.y;
         isGround = true;
       }
-      if (nearObstacle && world.collide(px, py, pz, 0.03, contact) && contact.depth > depth) {
+      let tag = -1;
+      if (nearObstacle && world.collide(px, py, pz, 0.03, contact, true) && contact.depth > depth) {
         depth = contact.depth;
         nrm.set(contact.nx, contact.ny, contact.nz);
         isGround = false;
+        tag = contact.tag ?? -1;
       }
       if (depth <= 0) continue;
       if (isGround) this.onGround = true;
@@ -383,6 +486,13 @@ export class Quad {
         if (impact > this.maxImpact) this.maxImpact = impact;
         if (isGround) groundImpact = Math.max(groundImpact, impact);
         else obstacleImpact = Math.max(obstacleImpact, impact);
+        if (impact > hit) {
+          hit = impact;
+          hitSurface = isGround ? 'ground' : tag >= 0 ? 'tree' : 'hard';
+          hitTag = tag;
+          hitAt.set(px, py, pz);
+          hitN.copy(nrm);
+        }
         const e = impact > 2 ? 0.22 : 0;
         const j = (-(1 + e) * vn) / (invM + this.angularMobility(rW, nrm));
         this.applyImpulse(rW, nrm, j);
@@ -427,6 +537,112 @@ export class Quad {
       } else {
         this.invertedTime = 0;
       }
+    }
+
+    // ----- tell the game about the knock: always the one that broke it, others not more often than a few a second
+    if (hit > 0) {
+      const broke = this.crashed && !wasCrashed;
+      if (broke && hitSurface === 'tree') this.crashReason = 'tree';
+      if (broke || this.time - this.lastKnock > 0.07) {
+        this.lastKnock = this.time;
+        this.emit('impact', hitSurface, hitAt.x, hitAt.y, hitAt.z, hitN.x, hitN.y, hitN.z, hit, broke, hitTag);
+      }
+    }
+  }
+
+  private emit(type: QuadEvent['type'], surface: ImpactSurface, x: number, y: number, z: number, nx: number, ny: number, nz: number, speed: number, crash: boolean, tag: number): void {
+    if (this.events.length >= MAX_EVENTS) this.events.shift();
+    this.events.push({ type, surface, x, y, z, nx, ny, nz, speed, crash, tag });
+  }
+
+  /**
+   * Foliage. The outer part of a crown is twigs and leaves: it drags on the
+   * airframe and knocks it about, and a careful pilot comes out the other
+   * side. Go in fast and the props are stripped; go in deep and there are
+   * boughs. Either way the quad is broken, and the wreck drops through.
+   */
+  private throughFoliage(dt: number, world: SimWorld): void {
+    if (!world.foliage || !world.foliage(this.pos.x, this.pos.y, this.pos.z, FOLIAGE_PROBE, fol)) {
+      this.foliage = 0;
+      return;
+    }
+    const depth = Math.min(1, fol.depth / fol.radius);
+    const thick = smoothstep(0, FOLIAGE_FULL, depth);
+    this.foliage = thick;
+    const v = this.vel;
+    const speed = v.length();
+
+    if (this.crashed || !this.armed) {
+      v.multiplyScalar(Math.exp(-FOLIAGE_WRECK_DRAG * thick * dt));
+    } else {
+      const broke = (speed > FOLIAGE_BREAK_SPEED && thick > 0.12) || (depth > FOLIAGE_CORE && speed > FOLIAGE_CORE_SPEED);
+      v.multiplyScalar(Math.exp(-(FOLIAGE_DRAG + FOLIAGE_DRAG2 * speed) * thick * dt));
+      // Twigs catch one arm, then another: a restless push on all three axes.
+      // (Noise smoothed to about 9 Hz, then scaled back up to unit strength.)
+      const k = 1 - Math.exp(-dt * TWO_PI * 9);
+      const a = FOLIAGE_KNOCK * thick * speed * dt * 10;
+      for (let i = 0; i < 3; i++) this.knock[i] = this.knock[i]! + (this.rng() * 2 - 1 - this.knock[i]!) * k;
+      this.omega.x += this.knock[0]! * a;
+      this.omega.y += this.knock[1]! * a * 0.6;
+      this.omega.z += this.knock[2]! * a;
+      if (broke) {
+        this.crash('tree');
+        this.lastBrush = this.time;
+        this.emit('impact', 'tree', this.pos.x, this.pos.y, this.pos.z, fol.nx, fol.ny, fol.nz, speed, true, fol.tag);
+        return;
+      }
+    }
+    if (speed > 0.8 && this.time - this.lastBrush > 0.12) {
+      this.lastBrush = this.time;
+      this.emit('brush', 'tree', this.pos.x, this.pos.y, this.pos.z, fol.nx, fol.ny, fol.nz, speed, false, fol.tag);
+    }
+  }
+
+  /**
+   * Water. The surface is where the flight ends: once the motors are under,
+   * the quad is lost. Until then a hull that only touches at speed planes on
+   * the surface and is dragged at. A wreck is carried by most of its weight
+   * and sinks slowly, turning over as it goes.
+   */
+  private throughWater(dt: number, world: SimWorld, ground: number): void {
+    const level = world.waterLevel;
+    if (level === undefined || ground > level - WATER_MIN_DEPTH) {
+      this.submerged = 0;
+      this.wet = false;
+      return;
+    }
+    const under = level - (this.pos.y - HULL_BELOW);
+    if (under <= 0) {
+      this.submerged = 0;
+      // A hand's width clear before the next touch counts as a new one.
+      if (under < -0.25) this.wet = false;
+      return;
+    }
+    const s = Math.min(1, under / HULL_HEIGHT);
+    this.submerged = s;
+    const v = this.vel;
+    const speed = v.length();
+    if (!this.wet) {
+      this.wet = true;
+      const broke = !this.crashed && (v.y < -WATER_SLAP_SINK || speed > WATER_SLAP_SPEED);
+      if (broke) this.crash('water');
+      this.emit('splash', 'water', this.pos.x, level, this.pos.z, 0, 1, 0, speed, broke, -1);
+    }
+    if (!this.crashed && under > WATER_DROWN) {
+      this.crash('water');
+      this.emit('splash', 'water', this.pos.x, level, this.pos.z, 0, 1, 0, speed, true, -1);
+    }
+    if (this.crashed || !this.armed) {
+      v.y += GRAVITY * WATER_BUOYANCY * s * dt;
+      v.multiplyScalar(Math.exp(-(WATER_DRAG + WATER_DRAG2 * speed) * s * dt));
+      this.omega.multiplyScalar(Math.exp(-WATER_SPIN_DRAG * s * dt));
+    } else {
+      // Still flying, hull on the surface.
+      const vh2 = v.x * v.x + v.z * v.z;
+      v.y += (GRAVITY * 0.9 + WATER_PLANE * vh2) * s * dt;
+      const k = Math.exp(-(1.5 + 0.6 * speed) * s * dt);
+      v.x *= k;
+      v.z *= k;
     }
   }
 
@@ -483,3 +699,6 @@ const tqW = new Vector3();
 const tmpA = new Vector3();
 const tmpB = new Vector3();
 const contact: ContactOut = { depth: 0, nx: 0, ny: 1, nz: 0 };
+const fol: FoliageOut = { depth: 0, radius: 1, nx: 0, ny: 1, nz: 0, tag: -1 };
+const hitAt = new Vector3();
+const hitN = new Vector3();

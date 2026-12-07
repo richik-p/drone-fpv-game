@@ -7,6 +7,8 @@
  * motor sound at all, only the distant quad, so the sound can be switched off.
  */
 
+import { impact as impactSound, rustle as rustleSound, type ImpactSound } from './impacts';
+
 const BLADES = 3;
 
 export class MotorAudio {
@@ -220,6 +222,37 @@ export class MotorAudio {
     o.connect(og).connect(this.master);
     o.start(t0);
     o.stop(t0 + 0.8);
+  }
+
+  /** Where impact sounds go: the master bus, quieter and duller with distance from the listener. */
+  private heardFrom(distance: number): AudioNode | null {
+    const ctx = this.ctx;
+    if (!ctx || !this.master) return null;
+    if (distance <= 0.5) return this.master;
+    const g = ctx.createGain();
+    g.gain.value = 1 / (1 + (distance / 14) ** 2);
+    const f = ctx.createBiquadFilter();
+    f.type = 'lowpass';
+    f.frequency.value = Math.max(700, 9000 / (1 + distance / 40));
+    g.connect(f).connect(this.master);
+    return g;
+  }
+
+  /**
+   * The quad has hit something: the ground, something hard, a tree or water.
+   * A light knock is a tick; a crash adds the airframe breaking.
+   * @param speed closing speed (m/s)
+   * @param distance metres from the listener (0 for on-board sound)
+   */
+  impact(surface: ImpactSound, speed: number, crash: boolean, distance = 0): void {
+    const out = this.heardFrom(distance);
+    if (this.ctx && out) impactSound(this.ctx, out, this.ctx.currentTime, surface, speed, crash);
+  }
+
+  /** Leaves dragging over the airframe at `speed` m/s. */
+  rustle(speed: number, distance = 0): void {
+    const out = this.heardFrom(distance);
+    if (this.ctx && out) rustleSound(this.ctx, out, this.ctx.currentTime, Math.min(1, speed / 9));
   }
 
   /** A short tone: gate passed, objective done, warning. */

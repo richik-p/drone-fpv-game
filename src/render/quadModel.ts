@@ -78,6 +78,14 @@ export class QuadModel {
   private readonly nose: THREE.Object3D[] = [];
   private readonly all: THREE.Mesh[] = [];
   private readonly maxOmega: number;
+  /** Blades that have snapped off (by index into `blades`). */
+  private readonly broken: boolean[] = [];
+  private damage = 0;
+  private damageSeed = -1;
+  /** Every material of this model, with whether it was see-through to begin with. */
+  private readonly mats: { m: THREE.MeshStandardMaterial; clear: boolean }[] = [];
+  /** 1 in the air; less the deeper the model is under water. */
+  private sunk = 1;
 
   constructor(params: QuadParams, opts: QuadModelOptions = {}) {
     this.maxOmega = params.maxOmega;
@@ -85,6 +93,7 @@ export class QuadModel {
     const ghost = opts.ghost ?? false;
     const std = (o: THREE.MeshStandardMaterialParameters) => {
       const m = new THREE.MeshStandardMaterial(o);
+      this.mats.push({ m, clear: ghost || o.transparent === true });
       if (ghost) {
         m.transparent = true;
         m.opacity = 0.32;
@@ -178,6 +187,7 @@ export class QuadModel {
         // Blades are mirrored for the opposite rotation so the pitch faces the right way.
         if (m.spin < 0) mesh.scale.z = -1;
         this.blades.push(mesh);
+        this.broken.push(false);
       }
       const d = new THREE.Mesh(
         new THREE.CircleGeometry(propR, 40),
@@ -211,6 +221,67 @@ export class QuadModel {
   }
 
   /**
+   * The model is `depth` metres under the surface of the lake (0 or less: not
+   * at all). Water is drawn before it and the model is laid over the top,
+   * fainter the deeper it is, which is how a thing sinking out of sight looks
+   * from above.
+   */
+  setSubmerged(depth: number): void {
+    const k = depth <= 0 ? 1 : Math.max(0, Math.min(1, Math.exp(-depth * 1.1) * 0.85));
+    if (k === this.sunk) return;
+    const was = this.sunk;
+    this.sunk = k;
+    for (const { m, clear } of this.mats) {
+      if (m === this.bladeMat) continue;
+      m.opacity = clear ? Math.min(m.opacity, 1) : k;
+      if (!clear && (was === 1) !== (k === 1)) {
+        m.transparent = k < 1;
+        m.depthWrite = k === 1;
+        m.needsUpdate = true;
+      }
+    }
+    if ((was === 1) !== (k === 1)) for (const mesh of this.all) mesh.renderOrder = k < 1 ? 2 : 0;
+  }
+
+  /**
+   * Show what a crash did to the props. `level` 0 = intact, 1 = wrecked: blades
+   * snapped off, the ones left bent, a prop knocked askew. `seed` picks which,
+   * so the same crash always looks the same.
+   */
+  setDamage(level: number, seed = 0): void {
+    const d = Math.max(0, Math.min(1, level));
+    if (d === this.damage && seed === this.damageSeed) return;
+    this.damage = d;
+    this.damageSeed = seed;
+    let a = (Math.floor(seed) ^ 0x9e3779b9) >>> 0;
+    const rnd = (): number => {
+      a = (a + 0x6d2b79f5) >>> 0;
+      let t = a;
+      t = Math.imul(t ^ (t >>> 15), t | 1);
+      t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+    for (let i = 0; i < this.blades.length; i++) {
+      const b = this.blades[i]!;
+      const gone = d > 0 && rnd() < d * 0.8;
+      const bend = rnd();
+      this.broken[i] = gone;
+      // A blade that stayed on is folded up or down at the root.
+      b.rotation.z = !gone && d > 0 && bend < d * 0.9 ? (bend < d * 0.45 ? 1 : -1) * (0.35 + bend * 1.1) : 0;
+    }
+    for (let i = 0; i < this.props.length; i++) {
+      const hub = this.props[i]!;
+      const tilt = rnd();
+      const dir = rnd() * 6.283;
+      const lean = d > 0.5 && tilt < d * 0.7 ? 0.25 + tilt * 0.5 : 0;
+      hub.rotation.x = Math.cos(dir) * lean;
+      hub.rotation.z = Math.sin(dir) * lean;
+    }
+    // At least one blade has to go for a crash to read as one.
+    if (d > 0.25 && !this.broken.some((x) => x) && this.broken.length > 0) this.broken[Math.floor(rnd() * this.broken.length)] = true;
+  }
+
+  /**
    * @param propAngle rotor angles from the physics (rad)
    * @param motorOmega rotor speeds (rad/s)
    */
@@ -225,8 +296,8 @@ export class QuadModel {
       (this.discs[i]!.material as THREE.MeshBasicMaterial).opacity = blur * (0.16 + 0.12 * Math.min(1, w / this.maxOmega));
     }
     meanBlur /= Math.max(1, this.props.length);
-    this.bladeMat.opacity = 1 - meanBlur * 0.93;
-    for (const b of this.blades) b.visible = meanBlur < 0.995;
+    this.bladeMat.opacity = (1 - meanBlur * 0.93) * this.sunk;
+    for (let i = 0; i < this.blades.length; i++) this.blades[i]!.visible = meanBlur < 0.995 && !this.broken[i];
     // Rear LED: solid when armed, slow blink when disarmed.
     this.led.emissiveIntensity = armed ? 3 : Math.sin(time * 6) > 0 ? 2.2 : 0.15;
   }

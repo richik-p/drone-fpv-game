@@ -71,6 +71,15 @@ const LOSS_TEXT: Record<DroneLoss, string> = {
   strike: 'Target hit',
 };
 
+/** What to say when a crash loses the drone, by what it crashed into. */
+const CRASH_LOSS_TEXT: Partial<Record<NonNullable<Quad['crashReason']>, string>> = {
+  water: 'Drone lost in the water',
+  tree: 'Drone lost in the trees',
+};
+
+/** A hit harder than this (m/s) kills the on-board camera outright; a softer crash leaves a broken picture from the wreck. */
+const FEED_KILL_IMPACT = 9;
+
 /** The last few poses, one per physics tick, so the view can be drawn smoothly between ticks and with a video delay. */
 class PoseHistory {
   private readonly buf = new Float64Array(HISTORY * 7);
@@ -182,6 +191,15 @@ class Game {
   private refusalUntil = 0;
   private wasCrashed = false;
   private crashAt = 0;
+  /** Break-up of the picture from a knock or a crash, 0..1, dying away. */
+  private glitch = 0;
+  /** The crash was hard enough, or wet enough, that the camera sends nothing more after `crashFeedAt`. */
+  private crashFeedLost = false;
+  private crashFeedAt = 0;
+  /** How broken the props look (0..1) and which ones. */
+  private damage = 0;
+  private damageSeed = 0;
+  private lastRustle = -1;
   private finishAt = -1;
   private batteryUsedAtStart = 0;
   private batteryAlarm = 0;
@@ -938,10 +956,7 @@ class Game {
     this.fade = Math.min(1, this.fade + dt * 2.5);
 
     // ----- crashes
-    if (quad.crashed && !this.wasCrashed) {
-      this.crashAt = this.clock;
-      this.audio.thud(Math.min(1, 0.35 + quad.maxImpact / 12));
-    }
+    this.impacts(quad);
     this.wasCrashed = quad.crashed;
     if (quad.crashed && session && session.awaitingRespawn && this.clock - this.crashAt > 1.6) {
       const p = session.respawnPose();
@@ -1014,6 +1029,60 @@ class Game {
     }
   }
 
+  /**
+   * Turn what the quad ran into this frame into pictures and sound: dust,
+   * sparks, leaves, splashes, the knock itself and a jolt of the picture; and
+   * when it is the hit that broke the quad, what the wreck looks like and
+   * whether its camera still sends anything.
+   */
+  private impacts(quad: Quad): void {
+    const heardFrom = this.viewMode === 'los' ? quad.pos.distanceTo(this.pilot) : 0;
+    let sounded = false;
+    for (const e of quad.events) {
+      if (e.type === 'brush') {
+        this.view.brushFx(e, quad.vel);
+        if (this.clock - this.lastRustle > 0.16) {
+          this.lastRustle = this.clock;
+          this.audio.rustle(e.speed, heardFrom);
+        }
+        this.glitch = Math.max(this.glitch, Math.min(0.2, 0.04 + e.speed * 0.012));
+        this.shake = Math.max(this.shake, Math.min(0.35, e.speed * 0.03));
+        continue;
+      }
+      this.view.impactFx(e, quad.vel);
+      this.audio.impact(e.surface, e.speed, e.crash, heardFrom);
+      sounded = sounded || e.crash;
+      if (e.crash) {
+        this.glitch = 1;
+        this.shake = Math.max(this.shake, 1);
+      } else {
+        // A knock that broke nothing still jolts the picture.
+        this.glitch = Math.max(this.glitch, Math.min(0.4, e.speed * 0.09));
+        this.shake = Math.max(this.shake, Math.min(0.6, e.speed * 0.12));
+      }
+    }
+    quad.events.length = 0;
+
+    if (quad.crashed && !this.wasCrashed) {
+      this.crashAt = this.clock;
+      const why = quad.crashReason;
+      const hit = quad.maxImpact;
+      // Crashes that came without a knock of their own (turned over, flat battery) still get a sound.
+      if (!sounded && why !== 'battery') this.audio.thud(Math.min(1, 0.35 + hit / 12));
+      if (why !== 'battery') this.glitch = 1;
+      this.damage = why === 'battery' ? 0 : why === 'water' ? 0.35 : why === 'flipped' ? 0.3 : why === 'tree' ? 0.8 : Math.max(0.45, Math.min(1, 0.4 + hit / 14));
+      this.damageSeed = Math.floor(Math.abs(quad.pos.x * 31 + quad.pos.z * 17 + this.clock * 1000)) % 100000;
+      // Water gets into everything; the hardest hits break the camera or its transmitter.
+      this.crashFeedLost = why === 'water' || ((why === 'obstacle' || why === 'ground' || why === 'tree') && hit > FEED_KILL_IMPACT);
+      this.crashFeedAt = this.clock + (why === 'water' ? 0.9 : 0.3);
+    }
+    if (!quad.crashed) {
+      // A fresh quad on the pad.
+      this.damage = 0;
+      this.crashFeedLost = false;
+    }
+  }
+
   /** Turn what happened in the operation this frame into pictures, sound and messages. */
   private missionEvents(mission: MissionSession): void {
     const quad = this.quad;
@@ -1052,7 +1121,7 @@ class Game {
           // A drone that is destroyed or jammed sends no more picture.
           this.feedLost = e.reason === 'strike' || e.reason === 'shotDown' || e.reason === 'jammed';
           quad.disarm();
-          if (e.reason !== 'strike') this.say(LOSS_TEXT[e.reason], 'bad', 2.5);
+          if (e.reason !== 'strike') this.say((e.reason === 'crash' && quad.crashReason && CRASH_LOSS_TEXT[quad.crashReason]) || LOSS_TEXT[e.reason], 'bad', 2.5);
           break;
       }
     }
@@ -1087,7 +1156,7 @@ class Game {
       hf.status = this.feedLost ? 'NO SIGNAL\nNEXT DRONE LAUNCHING' : 'DRONE LOST\nNEXT DRONE LAUNCHING';
       hf.statusKind = 'warn';
     } else if (quad.crashed) {
-      const why = quad.crashReason === 'battery' ? 'BATTERY EMPTY' : 'CRASHED';
+      const why = quad.crashReason === 'battery' ? 'BATTERY EMPTY' : quad.crashReason === 'water' ? 'IN THE WATER' : quad.crashReason === 'tree' ? 'HIT A TREE' : 'CRASHED';
       hf.status = this.session?.awaitingRespawn ? why : `${why}\n${inp.source === 'keyboard' ? 'R' : 'RESET'} TO GO AGAIN`;
       hf.statusKind = 'bad';
     } else if (this.clock < this.refusalUntil) {
@@ -1209,6 +1278,15 @@ class Game {
     // Jammers eat the picture; a destroyed drone sends none at all.
     if (mission) fs.linkNoise = Math.max(fs.linkNoise, (1 - mission.ops.signal) * 0.95);
     if (this.feedLost) fs.linkNoise = 1;
+    // A knock tears the picture for a moment. A wreck sends a damaged picture, or none at all.
+    const wrecked = quad.crashed && quad.crashReason !== 'battery';
+    if (wrecked) fs.linkNoise = Math.max(fs.linkNoise, 0.2);
+    fs.linkNoise = Math.max(fs.linkNoise, this.glitch);
+    if (wrecked && this.crashFeedLost && this.clock >= this.crashFeedAt) fs.linkNoise = 1;
+    this.glitch = Math.max(0, this.glitch - dt * (this.glitch > 0.5 ? 2.6 : 1.4));
+    // Broken props on the wreck, and a thin smoke from it once it has stopped moving (not under water).
+    const smoking = wrecked && quad.crashReason !== 'water' && quad.crashReason !== 'flipped' && quad.submerged === 0 && this.clock - this.crashAt > 0.5;
+    this.view.setCrashLook(quad.crashed ? this.damage : 0, this.damageSeed, smoking);
     fs.shake = this.shake;
     this.shake = Math.max(0, this.shake - dt * 1.5);
 

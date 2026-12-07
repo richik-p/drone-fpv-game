@@ -13,6 +13,22 @@ export interface ContactOut {
   nx: number;
   ny: number;
   nz: number;
+  /** `tag` of the collider that was hit (a tree's index for trunks and crowns), or -1. Written by `World.collide`. */
+  tag?: number;
+}
+
+/** Where a point is inside a tree's foliage. */
+export interface FoliageOut {
+  /** How far inside the surface of the crown (m). */
+  depth: number;
+  /** Radius of the crown at that point (m). */
+  radius: number;
+  /** Direction from the crown's axis to the point (unit vector). */
+  nx: number;
+  ny: number;
+  nz: number;
+  /** The tree's index, or -1. */
+  tag: number;
 }
 
 export interface Vec3Like {
@@ -24,9 +40,17 @@ export interface Vec3Like {
 export interface SimWorld {
   heightAt(x: number, z: number): number;
   normalAt(x: number, z: number, out: Vec3Like): void;
-  /** Deepest penetration of a sphere into any static collider. */
-  collide(x: number, y: number, z: number, r: number, out: ContactOut): boolean;
+  /**
+   * Deepest penetration of a sphere into any static collider. Foliage counts
+   * as solid here (it blocks a view and is not somewhere to put things) unless
+   * `hardOnly` is set, which is what the quad's own contacts use.
+   */
+  collide(x: number, y: number, z: number, r: number, out: ContactOut, hardOnly?: boolean): boolean;
+  /** Deepest penetration of a sphere into foliage, if the world has any. */
+  foliage?(x: number, y: number, z: number, r: number, out: FoliageOut): boolean;
   wind(x: number, y: number, z: number, t: number, out: Vec3Like): void;
+  /** Height of the water surface (world Y). Wherever the ground is lower than this, there is water. */
+  readonly waterLevel?: number;
 }
 
 // ---------------------------------------------------------------- noise
@@ -128,6 +152,13 @@ export interface Capsule {
   by: number;
   bz: number;
   r: number;
+  /**
+   * Foliage. Line of sight and clearance checks treat it as solid; the quad
+   * can push through it, at a price (see `Quad`).
+   */
+  soft?: boolean;
+  /** Free for whoever adds the collider. Trees put their index here. */
+  tag?: number;
 }
 
 export interface Box {
@@ -165,6 +196,8 @@ export class World implements SimWorld {
   readonly capsules: Capsule[] = [];
   readonly boxes: Box[] = [];
   windConfig: WindConfig = { speed: 0, heading: 0.6, gust: 0 };
+  /** The lake and every other hollow fill to this height. */
+  readonly waterLevel: number = WATER_LEVEL;
 
   private readonly capGrid = new Map<number, number[]>();
   private readonly boxGrid = new Map<number, number[]>();
@@ -265,13 +298,15 @@ export class World implements SimWorld {
     }
   }
 
-  collide(x: number, y: number, z: number, r: number, out: ContactOut): boolean {
+  collide(x: number, y: number, z: number, r: number, out: ContactOut, hardOnly = false): boolean {
     const key = cellKey(Math.floor(x / CELL), Math.floor(z / CELL));
     let best = 0;
+    out.tag = -1;
     const caps = this.capGrid.get(key);
     if (caps) {
       for (let k = 0; k < caps.length; k++) {
         const c = this.capsules[caps[k]!]!;
+        if (hardOnly && c.soft) continue;
         const abx = c.bx - c.ax;
         const aby = c.by - c.ay;
         const abz = c.bz - c.az;
@@ -286,6 +321,7 @@ export class World implements SimWorld {
         const pen = c.r + r - d;
         if (pen > best) {
           best = pen;
+          out.tag = c.tag ?? -1;
           if (d > 1e-6) {
             out.nx = dx / d;
             out.ny = dy / d;
@@ -343,6 +379,7 @@ export class World implements SimWorld {
         }
         if (pen > best) {
           best = pen;
+          out.tag = -1;
           // box local -> world
           out.nx = nx * cs + nz * sn;
           out.ny = ny;
@@ -351,6 +388,48 @@ export class World implements SimWorld {
       }
     }
     out.depth = best;
+    return best > 0;
+  }
+
+  /** Deepest penetration of a sphere into foliage (the soft capsules). */
+  foliage(x: number, y: number, z: number, r: number, out: FoliageOut): boolean {
+    const caps = this.capGrid.get(cellKey(Math.floor(x / CELL), Math.floor(z / CELL)));
+    let best = 0;
+    if (caps) {
+      for (let k = 0; k < caps.length; k++) {
+        const c = this.capsules[caps[k]!]!;
+        if (!c.soft) continue;
+        const abx = c.bx - c.ax;
+        const aby = c.by - c.ay;
+        const abz = c.bz - c.az;
+        const len2 = abx * abx + aby * aby + abz * abz;
+        let t = len2 > 0 ? ((x - c.ax) * abx + (y - c.ay) * aby + (z - c.az) * abz) / len2 : 0;
+        if (t < 0) t = 0;
+        else if (t > 1) t = 1;
+        const dx = x - (c.ax + abx * t);
+        const dy = y - (c.ay + aby * t);
+        const dz = z - (c.az + abz * t);
+        const d = Math.sqrt(dx * dx + dy * dy + dz * dz);
+        const pen = c.r + r - d;
+        // Deepest relative to the crown's size: the middle of a small crown is as dense as the middle of a big one.
+        if (pen > 0 && pen / c.r > best) {
+          best = pen / c.r;
+          out.depth = pen;
+          out.radius = c.r;
+          out.tag = c.tag ?? -1;
+          if (d > 1e-6) {
+            out.nx = dx / d;
+            out.ny = dy / d;
+            out.nz = dz / d;
+          } else {
+            out.nx = 0;
+            out.ny = 1;
+            out.nz = 0;
+          }
+        }
+      }
+    }
+    if (best <= 0) out.depth = 0;
     return best > 0;
   }
 
