@@ -564,7 +564,7 @@ export function missionBriefingScreen(
   view: 'fpv' | 'chase',
   a: { fly(): void; back(): void; setup(): void; assist(v: Assist): void; view(v: 'fpv' | 'chase'): void; workshop(): void },
   /** The build from the workshop that will be flown; null when the operation sets its own aircraft. */
-  aircraft: { name: string; detail: string } | null = null,
+  aircraft: { name: string; detail: string; caution?: string } | null = null,
 ): HTMLElement {
   const canvas = h('canvas', { class: 'opmap', 'aria-label': 'Map of the operation' });
   // Draw once it has a size.
@@ -1215,11 +1215,11 @@ export function settingsScreen(settings: Settings, a: { changed(): void; close()
 // ------------------------------------------------------------------ free flight
 
 /** The build that will be flown, with the way to change it. */
-function aircraftBlock(aircraft: { name: string; detail: string }, workshop: () => void): HTMLElement {
+function aircraftBlock(aircraft: { name: string; detail: string; caution?: string }, workshop: () => void): HTMLElement {
   return h(
     'div',
     { class: 'aircraft' },
-    h('div', null, h('b', null, aircraft.name), h('div', { class: 'label' }, aircraft.detail)),
+    h('div', null, h('b', null, aircraft.name), h('div', { class: 'label' }, aircraft.detail), aircraft.caution ? h('div', { class: 'label caution' }, aircraft.caution) : null),
     btn('Workshop', workshop, { compact: true }),
   );
 }

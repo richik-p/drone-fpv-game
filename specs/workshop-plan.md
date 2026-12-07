@@ -1,15 +1,159 @@
-# Plan: the workshop — drone parts, in-game research, and performance stats
+# The workshop — drone parts, levels, and performance stats
 
-Status: **proposal. Nothing here is built.** Requested by the owner on
-2026-12-07: "add different parts to the drone based on real parts made by
-people, to add functionality and improve performance", as a direction of
-in-game research ("all in game, nothing in real life"), and "plan the
-performance stats as well".
+Status: **phases 1 to 3 are built** (the bench, the workshop, levels and
+unlocks), with the first functional parts of phase 4. Section 0 says what was
+built and where it departs from the plan below it; the rest is the plan as it
+was written, kept for its reasoning and its sources.
 
-How this plan reads the request: **research is a game mechanic** (a tree of
-things to unlock by playing), with no real money and no real-time waiting.
-Parts are modelled on real classes of FPV components. Section 9 covers what it
-means for the lab's own study, since changing the aircraft changes the data.
+Requested by the owner on 2026-12-07: "add different parts to the drone based
+on real parts made by people, to add functionality and improve performance",
+as a direction of in-game research ("all in game, nothing in real life"), and
+"plan the performance stats as well". Then, the same day: "implement the plan
+and make it fun", in the manner of a shooter's loadout bench.
+
+How this plan reads the request: **research is a game mechanic** (things to
+unlock by playing), with no real money and no real-time waiting. Parts are
+modelled on real classes of FPV components. Section 9 covers what it means for
+the lab's own study, since changing the aircraft changes the data.
+
+---
+
+## 0. As built
+
+### The loop
+
+Fly an airframe and it earns experience. Experience raises that airframe's
+level; each level opens parts for it. Parts go on at the bench, where the
+drone turns in front of you with a callout on every slot, each part card says
+in green what it gains and in red what it costs **against the build you have
+now**, and seven bars show the build and preview the change. Five builds are
+kept per airframe. "Test flight" flies it.
+
+The owner asked for it to be fun in the way a shooter's weapon bench is. What
+was taken from that genre is the mechanics: a base item that levels with use,
+slots around a model, attachments with pros and cons, stat bars, saved
+loadouts. The look is this game's own, and one thing is deliberately
+different: there is **no cap on how many slots may be changed**. The limit
+here is weight, drag and current, which is the limit a real builder has.
+
+### Airframes (the things that level)
+
+| Airframe | Opens | Top level | What it is |
+| --- | --- | --- | --- |
+| Freestyle 5″ | from the start | 12 | The reference five-inch. Every operation can be flown on it stock |
+| Whoop 75 mm | from the start | 8 | The reference whoop, with an honest motor (about six minutes, not fourteen) |
+| Cinewhoop 3.5″ | completing Open House | 10 | Ducted, calm, tough, short-legged; carries a camera |
+| Racer 5″ | Freestyle 5″ at level 5 | 10 | Light, fast, hot, fragile; no payload or avionics mounts |
+| Long-range 7″ | completing Eyes On | 10 | Slow to answer, long in the air |
+
+### Slots and parts
+
+Nine slots: motors, props, battery, arms, protection, video link, aerials,
+avionics, payload. 65 parts in the catalogue, 135 places in the airframes'
+pools (a part can fit several airframes and open at a different level on
+each). Every level of every airframe opens something. Six finishes (colour
+only) open by level too. A slot with only one part that fits an airframe (a
+whoop's ducts, a racer's empty payload mount) is shown as fixed.
+
+What the functional parts do in flight:
+
+| Part | In flight | Cost |
+| --- | --- | --- |
+| Prop guards, skids, thick or thin arms | The closing speed that breaks the airframe on an obstacle, on the ground and through foliage | Weight, drag |
+| GPS | On the Easy assist, letting go of the stick brakes to a stop and holds the spot, wind included | 13 g, a little current |
+| Action camera (stripped, full size) | Targets can be marked from 25 % or 60 % further away | 38 g or 126 g, drag |
+| Cargo hook | A delivery counts from a hover below 3 m and 1.2 m/s over the circle, instead of a landing. Supplies only | 24 g |
+| Video transmitter | Picture range by the square root of power; digital links hold a clean picture to the edge and then lose it quickly, and are later | Weight, current, delay |
+| Aerials | An omni adds range all round; a patch at the pilot's station adds a lot ahead of the pad and takes some away behind it | 8 g, or the direction |
+
+A stronger link also holds its picture a little closer to one of the game's
+jammers (never below 72 % of the radius the mission is written with). That is
+a rule of this game, not a model of anything.
+
+### Experience
+
+- Operation: 25 for an attempt; completed, 60 plus 40 a star plus a twentieth
+  of the score (at most 200). The guided first flight: 100, which is level 2.
+- Lesson: 10, 30, 50 or 80 by medal, to the reference airframe it is flown on.
+- Free flight: 1 for every 4 seconds in the air, at most 60 a flight.
+
+One two-star pass of the campaign takes the five-inch to level 9 or 10 of 12.
+Nothing is bought, nothing waits on a clock, nothing is random.
+
+### Measured, not estimated (replaces the table in section 5)
+
+From `bench()` on the builds in the catalogue; `tests/parts.test.ts` flies
+them in the simulation and checks the bench against the flight.
+
+| Build | Weight | T:W (sag included) | Hover throttle | Hover time | Top speed | Roll snap | Survives | Picture | Character |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Freestyle 5″ · stock | 680 g | 6.7 | 29 % | 10.4 min | 139 km/h | 35 ms | 2.6 m/s | 320 m | Hot |
+| Freestyle 5″ · Trainer (4S, low pitch, skids) | 650 g | 4.2 | 43 % | 8.8 min | 97 km/h | 45 ms | 3.0 m/s | 320 m | Calm |
+| Freestyle 5″ · Close quarters (guards, thick arms) | 756 g | 5.9 | 32 % | 9.4 min | 125 km/h | 40 ms | 4.6 m/s | 320 m | Lively |
+| Freestyle 5″ · Hot rod | 623 g | 7.4 | 26 % | 9.6 min | 147 km/h | 36 ms | 2.1 m/s | 320 m | Hot |
+| Whoop 75 mm · stock | 32 g | 3.1 | 48 % | 6.3 min | 37 km/h | 34 ms | 2.6 m/s | 128 m | Calm |
+| Cinewhoop 3.5″ · stock | 516 g | 3.8 | 45 % | 7.1 min | 88 km/h | 31 ms | 4.6 m/s | 320 m | Calm |
+| Cinewhoop 3.5″ · Camera ship (full camera) | 659 g | 3.3 | 46 % | 4.7 min | 89 km/h | 31 ms | 4.6 m/s | 447 m | Calm |
+| Racer 5″ · stock | 542 g | 8.5 | 24 % | 11.5 min | 153 km/h | 34 ms | 2.1 m/s | 320 m | Very hot |
+| Long-range 7″ · stock (6S 2200 LiPo) | 891 g | 6.1 | 35 % | 18.7 min | 112 km/h | 65 ms | 2.4 m/s | 320 m | Lively |
+| Long-range 7″ · Far side (Li-ion 4000) | 1003 g | 3.7 | 37 % | 28.7 min | 99 km/h | 79 ms | 2.4 m/s | 566 m | Lively |
+
+Two things read differently from the plan's hand estimates. **Thrust to
+weight includes the pack's sag**, because that is what the simulation gives a
+pilot who holds full throttle: the stock five-inch is 9.3 to 1 on paper and
+6.7 to 1 in the air. And the two figures the plan checked against the real
+world came out where it said: a ducted camera ship with its camera at 3.3 to 1
+for 4.7 minutes (plan: 3.7, 4.7), long-range cells for 29 minutes (source S5:
+"up to 30").
+
+### How the stock builds stay honest
+
+`buildQuad` is fitted so that the stock five-inch **is** the reference
+aircraft, number for number, and a test says so. The flight school does not
+use builds at all. The workshop's whoop flies like the reference whoop but has
+a motor that wastes what a whoop motor wastes and a modern cell; the reference
+whoop in `params.ts` is untouched, so flights recorded on it re-fly as they
+were.
+
+Three things changed in the simulation itself, none of which moves either
+reference aircraft by a bit: an aircraft may say how tough it is and how
+efficient its motors are (left out, the old constants apply), and the
+controller brings its bandwidth down for an aircraft whose motors are slower
+than a loop can usefully outrun (found by flying the seven-inch: with
+five-inch gains it climbed away on its own).
+
+### Recording and the study
+
+- A flight on a build carries, in its recording, the parts, the catalogue
+  version **and the flight model's numbers the build came to**. Re-flying and
+  the export use those numbers, so a recording stays exact when the catalogue
+  changes; a test changes the catalogue and re-flies.
+- No new database column: the existing `quad` column holds a reference
+  aircraft's key or a build's code (`freestyle5-3fa91c`; the same code is the
+  same parts). Nothing for the owner to run.
+- The export's index gains `airframe`, `parts`, `mass_kg`, `thrust_to_weight`
+  and `video_delay_ms`, and the data sheet says that dynamics differ between
+  flights.
+- **Not built:** the study setting that pins a pilot to stock builds, and the
+  mode in which the game assigns builds (section 9). Until one exists, pilots
+  recruited for the study can change their aircraft; every flight says what
+  was flown, and lessons are always on reference aircraft.
+- **Not built:** builds on the leaderboard, and a stock-only view of it.
+
+### Not built from the plan
+
+Rangefinder; GPS return when the link is lost; strobe; supplies with mass;
+briefings that suggest a build; the feats tree (replaced by levels at the
+owner's request); balance from what pilots actually fly (phase 5: needs
+pilots). The catalogue's part figures are still estimates of typical parts.
+
+### Decisions of section 12, as taken
+
+The owner said "implement the plan", so the proposed defaults stand, with the
+one change they asked for: names are specifications, not makers' products;
+recruited pilots are free to build and every flight is recorded with its
+build; one leaderboard, unchanged for now; unlocks come from flying, by
+airframe level (not the points tree); the whole catalogue was built at once.
 
 ---
 
@@ -193,7 +337,7 @@ part shows the before and after on every bar and every row of the sheet.
 Beside the bars, one line in plain words for a beginner: **"Calm", "Lively" or
 "Hot"**, from throttle sensitivity and thrust to weight.
 
-### What the builds should come out as (hand estimates, to be replaced by measured numbers)
+### What the builds should come out as (hand estimates; the measured table is in section 0)
 
 | Build | Weight | T:W | Hover throttle | Hover time | Character |
 | --- | --- | --- | --- | --- | --- |
@@ -211,6 +355,8 @@ Li-ion "can offer flight times up to 30 minutes" [S5].
 ---
 
 ## 6. In-game research
+
+> Superseded by section 0: unlocks are by airframe level. Kept for the record.
 
 **Research points** are earned once for each star of each operation and each
 medal of each lesson. Flying the same thing again for the same result earns

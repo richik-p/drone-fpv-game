@@ -150,6 +150,23 @@ Asked for and not done: a pass on how the trees themselves are drawn. "Better re
 | R-61 | Strike stages are never exported: not their rows, not the 150 ms before them, and not an operation that is nothing else | Tests on a mixed operation, on an all-strike operation, and that every stage of every operation is one of the five known types |
 | R-62 | The secret key that the export needs is never in the game or the repository | It is read from an ignored file or the environment; the command refuses the public key and says where the secret one goes |
 
+### The workshop (requested 2026-12-07; plan and what was built in `workshop-plan.md`)
+
+| ID | Requirement | Checked by |
+| --- | --- | --- |
+| R-63 | A drone is built from parts named by specification, on one of five airframes with nine slots. A part sets physical inputs (KV, stator, diameter, pitch, blades, cells, capacity, resistance, grams); it never sets a statistic | `tests/parts.test.ts`: the catalogue is whole, every level opens something; trade-off tests (more KV, more pitch, bigger pack, fewer cells, Li-ion) |
+| R-64 | The stock five-inch build is the reference aircraft, number for number, and the flight school flies reference aircraft only | Test compares every number; lessons do not go through the workshop |
+| R-65 | The figures a pilot is shown are worked out from the flight model and agree with flying it | Tests fly seven builds in the simulation: thrust to weight on a thrust stand within 8 %, hover time from the current a hover draws within 10 % |
+| R-66 | No part is better than another of its slot in every way, and every part's card can name a gain and a cost | Tests over every slot of every airframe |
+| R-67 | Every stock build, blueprint and single-part change can fly: it arms, takes off, holds a hover, answers the stick and lands on the Easy assist. A build that cannot lift itself is refused, with the reason | Tests in the simulation for all of them; the refusal is tested with an invented weight |
+| R-68 | Airframes level by being flown and levels open parts; airframes are opened by what the pilot has done. Nothing is bought, waits on a clock or depends on chance | `tests/workshop.test.ts` |
+| R-69 | Five builds are kept per airframe, with blueprints and finishes; they survive a reload, and stored data that is broken or names parts that no longer exist | Tests |
+| R-70 | The workshop screen: the drone on a bench with a callout on every slot; part cards that say what they gain and cost against the build as it is; bars that preview a change; a test flight | Browser run: `tools/workshop-test.cjs` |
+| R-71 | Functional parts take effect in flight: toughness, GPS position hold on the Easy assist, a camera that marks from further, a cargo hook that delivers from a hover, picture range and lateness by link | Tests for each, in the simulation and the mission logic |
+| R-72 | A flight on a build is recorded with its parts and the flight model's numbers it came to, re-flies exactly from them even after the catalogue changes, and is named in the database row and the export without a change to the database | Tests on all five airframes, with the catalogue altered between flying and re-flying |
+| R-73 | Parts respect the content limits below: nothing that is or carries a weapon, and link parts are rules of the game with no real radio or jamming figures | A test on the catalogue's words; review |
+| R-74 | The drone that is drawn, and its sound, follow the build | Browser run; screenshots |
+
 ### Content limits
 
 These are requirements too, and they apply to every later change.

@@ -1837,3 +1837,7 @@ table.keys td:first-child {
 .aircraft b {
   font-weight: 600;
 }
+.aircraft .caution {
+  color: var(--warn);
+  margin-top: 2px;
+}

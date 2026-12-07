@@ -117,6 +117,21 @@ Plan and the owner's decisions: `telemetry-plan.md`.
 | [x] | T-60 | Phase 1: username, upload to the lab's database, public leaderboard | R-54 to R-58 | 25 tests; browser run against a stand-in; then against the real database after the owner ran `supabase/schema.sql` (`LIVE=1 node tools/upload-test.cjs` passes) |
 | [x] | T-61 | Phase 3: export for training (flying only, no strike stages), re-fly check, data sheet | R-59 to R-62 | 24 tests; `npm run export:selftest` passes, NumPy loads the tables. Run by the owner against the real database on its three test flights: two tables, one exact re-fly, one bad file listed and skipped |
 
+## Milestone 10 — The workshop: parts, levels, performance stats (requested 2026-12-07)
+
+Plan, sources and what was built: `workshop-plan.md`.
+
+| | ID | Task | Serves | Done when |
+| --- | --- | --- | --- | --- |
+| [x] | T-62 | Catalogue, `buildQuad`, the bench and its comparison | R-63 to R-67 | 21 tests in `tests/parts.test.ts`, including builds flown in the simulation |
+| [x] | T-63 | Levels, unlocks, saved builds, blueprints | R-68, R-69 | Tests in `tests/workshop.test.ts` |
+| [x] | T-64 | Builds flown in operations and free flight; functional parts; recording, re-fly and export | R-71, R-72 | Tests; `tools/replay-test.cjs` still passes |
+| [ ] | T-65 | The workshop screen, the drone drawn from its parts, the bench view, sounds | R-70, R-74 | `tools/workshop-test.cjs` passes; screenshots looked at |
+| [ ] | T-66 | A study setting that pins a pilot to stock builds, or assigns builds | plan section 9 | Not started: needs the owner's decision |
+| [ ] | T-67 | Builds on the leaderboard, with a stock-only view | plan section 7 | Not started |
+| [ ] | T-68 | Rangefinder, GPS return on link loss, supplies with mass | plan phase 4 | Not started |
+| [ ] | T-69 | Balance from what pilots build and fly | plan phase 5 | Needs pilots |
+
 ## Log
 
 - 2026-12-06 — Specs written. Scaffold, rate curves, presets, battery model in place. Controller written, awaiting step-response tests. Research running.

@@ -239,3 +239,18 @@ export interface MissionRuntime {
   result: MissionResult | null;
   readonly awaitingRespawn: boolean;
 }
+
+/** How far from the launch pad an operation takes the drone: the furthest checkpoint, target or drop (m, over the ground). */
+export function missionReach(def: MissionDef): number {
+  let far = 0;
+  const see = (x: number, z: number): void => {
+    const d = Math.hypot(x - def.launch.x, z - def.launch.z);
+    if (d > far) far = d;
+  };
+  for (const t of def.targets) see(t.x, t.z);
+  for (const s of def.stages) {
+    if (s.type === 'route') for (const c of s.checkpoints) see(c.x, c.z);
+    else if (s.type === 'deliver') for (const d of s.drops) see(d.x, d.z);
+  }
+  return far;
+}

@@ -22,7 +22,7 @@ import { refly } from './telemetry/refly';
 import { blankStateSample, encodeRun, runSeconds, sampleState, sampleSticks, type Run, type RunKind } from './telemetry/run';
 import { BACKEND } from './telemetry/config';
 import { browserCompress, browserFamily, makeQueue, pilotName, Uploader, type RunEnding } from './telemetry/upload';
-import { ASSIST_INFO } from './game/missionTypes';
+import { ASSIST_INFO, missionReach } from './game/missionTypes';
 import { LeaderboardScreen, pilotScreen } from './ui/pilot';
 import { ReplayScreen } from './ui/replay';
 import { InputManager, type InputFrame } from './input/manager';
@@ -544,7 +544,7 @@ class Game {
           workshop: () => this.showWorkshop(),
         },
         // The guided first flight is flown on the reference drone, so there is nothing to choose.
-        def.tutorial ? null : this.aircraftLine(),
+        def.tutorial ? null : this.aircraftLine(def),
       ),
     );
   }
@@ -732,14 +732,24 @@ class Game {
   }
 
   /** The aircraft the next operation or free flight will be flown on, in a line, for the screens before a flight. */
-  private aircraftLine(): { name: string; detail: string } {
+  private aircraftLine(def?: MissionDef): { name: string; detail: string; caution: string } {
     const w = this.workshop;
     const b = w.build();
     const s = bench(b);
     const saved = w.current(b.airframe);
+    // Is this build short of what the operation asks? Said plainly, never enforced: the pilot may know better.
+    const cautions: string[] = [];
+    if (def) {
+      const reach = missionReach(def);
+      // Past about one and a half times its range an analog picture is more noise than picture; a digital one is gone sooner.
+      const usable = s.sheet.range * (b.link.digital ? 1.25 : 1.6);
+      if (reach > usable) cautions.push(`The far end is ${Math.round(reach)} m away and this build's picture is clear to ${Math.round(s.sheet.range)} m.`);
+      if (s.sheet.hoverMin * 60 < def.parTime * 1.5) cautions.push(`About ${s.sheet.hoverMin.toFixed(1)} min in the air for an operation that takes ${Math.round(def.parTime / 6) / 10} min flown well.`);
+    }
     return {
       name: `${AIRFRAMES[b.airframe].name} · ${b.stock ? 'stock' : saved.name}`,
       detail: `${s.character}. ${Math.round(s.sheet.weight)} g, ${s.sheet.twr.toFixed(1)} : 1, about ${Math.round(s.sheet.hoverMin)} min in the air.`,
+      caution: cautions.join(' '),
     };
   }
 
