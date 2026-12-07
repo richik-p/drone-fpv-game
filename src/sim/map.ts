@@ -7,7 +7,10 @@
  * can place gates there without checking for scenery.
  */
 
-import { fbm, WATER_LEVEL, type Box, type Capsule, type World } from './world';
+import { buildWarzone, distanceToPath, warzoneColliders, type StructBox, type StructCylinder, type Surface, type Warzone } from './warzone';
+import { fbm, WATER_LEVEL, type Capsule, type World } from './world';
+
+export type { StructBox, StructCylinder, Surface } from './warzone';
 
 export const FIELD_CLEAR = 116;
 
@@ -25,30 +28,13 @@ export interface TreeInst {
   tint: number;
 }
 
-export type Surface = 'concrete' | 'metal' | 'containerA' | 'containerB' | 'containerC' | 'wood' | 'roof' | 'rust';
-
-export interface StructBox {
-  box: Box;
-  surface: Surface;
-}
-
-export interface StructCylinder {
-  x: number;
-  /** Base height. */
-  y: number;
-  z: number;
-  radius: number;
-  height: number;
-  surface: Surface;
-  /** Rounded top. */
-  dome: boolean;
-}
-
 export interface Scenery {
   trees: TreeInst[];
   boxes: StructBox[];
   cylinders: StructCylinder[];
   windsock: { x: number; y: number; z: number; height: number };
+  /** Road, ruins, wrecks, power lines and smoke. Its boxes and cylinders are also in the lists above. */
+  warzone: Warzone;
 }
 
 function rng(seed: number): () => number {
@@ -162,6 +148,10 @@ export function buildScenery(world: World, seed = 7): Scenery {
   const cylinders: StructCylinder[] = [];
   const trees: TreeInst[] = [];
 
+  const warzone = buildWarzone(world, seed);
+  for (const b of warzone.boxes) boxes.push(b);
+  for (const c of warzone.cylinders) cylinders.push(c);
+
   bando(boxes, world, -20, -205, 0.25);
   shed(boxes, world, -150, 20, 0.12);
   containers(boxes, world, 138, -30, -0.35);
@@ -184,7 +174,9 @@ export function buildScenery(world: World, seed = 7): Scenery {
     { x: 138, z: -30, r: 20 },
     { x: sx + 4, z: sz, r: 14 },
     { x: windsock.x, z: windsock.z, r: 6 },
+    ...warzone.clearings,
   ];
+  const village = warzone.places.village!;
   for (let gz = -half; gz < half; gz += spacing) {
     for (let gx = -half; gx < half; gx += spacing) {
       const x = gx + (r() - 0.5) * spacing * 0.9;
@@ -202,6 +194,9 @@ export function buildScenery(world: World, seed = 7): Scenery {
       let density = Math.max(0, (patch - 0.42) * 2.4) + edge;
       // Thin out with distance to keep the instance count sane.
       density *= 1 - 0.55 * Math.min(1, dist / 950);
+      // The village stands in open ground, with only a few trees among the houses.
+      const toVillage = Math.hypot(x - village.x, z - village.z + 20);
+      density *= 0.12 + 0.88 * Math.min(1, Math.max(0, (toVillage - 130) / 150));
       if (pick > density) continue;
       const y = world.heightAt(x, z);
       if (y < WATER_LEVEL + 0.9) continue;
@@ -209,6 +204,12 @@ export function buildScenery(world: World, seed = 7): Scenery {
       const slope = Math.abs(world.heightAt(x + 3, z) - y) + Math.abs(world.heightAt(x, z + 3) - y);
       if (slope > 3.2) continue;
       let blocked = false;
+      for (const road of warzone.roads) {
+        if (distanceToPath(road.points, x, z) < road.width / 2 + 4.5) {
+          blocked = true;
+          break;
+        }
+      }
       for (const e of exclusions) {
         if (Math.hypot(x - e.x, z - e.z) < e.r) {
           blocked = true;
@@ -224,7 +225,7 @@ export function buildScenery(world: World, seed = 7): Scenery {
     }
   }
 
-  return { trees, boxes, cylinders, windsock };
+  return { trees, boxes, cylinders, windsock, warzone };
 }
 
 /** Trees further than this from the origin are scenery only (no collider). */
@@ -257,6 +258,9 @@ export function addSceneryColliders(world: World, s: Scenery): void {
     bz: s.windsock.z,
     r: 0.05,
   });
+  const extra = warzoneColliders(s.warzone);
+  for (const b of extra.boxes) world.addBox(b);
+  for (const c of extra.capsules) world.addCapsule(c);
   for (const t of s.trees) {
     if (Math.hypot(t.x, t.z) > TREE_COLLIDE_RADIUS) continue;
     for (const c of treeColliders(t)) world.addCapsule(c);

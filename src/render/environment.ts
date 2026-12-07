@@ -105,6 +105,14 @@ export class Environment {
     this.sky = new Sky();
     this.sky.scale.setScalar(20000);
     this.sky.frustumCulled = false;
+    // The sun's disc is brighter than a half-float buffer can hold; unclamped it
+    // overflows to a black dot and floods the view with bloom.
+    this.sky.material.onBeforeCompile = (shader) => {
+      shader.fragmentShader = shader.fragmentShader.replace(
+        '#include <tonemapping_fragment>',
+        'gl_FragColor.rgb = min(gl_FragColor.rgb, vec3(48.0));\n#include <tonemapping_fragment>',
+      );
+    };
     scene.add(this.sky);
 
     this.sun = new THREE.DirectionalLight(0xffffff, 3);

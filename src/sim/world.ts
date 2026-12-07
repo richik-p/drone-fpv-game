@@ -6,6 +6,8 @@
  * No three.js or DOM imports here: this module runs under Node for tests.
  */
 
+import { BASE_TRACK, distanceToPath, MAIN_ROAD, NORTH_ROAD } from './warzone';
+
 export interface ContactOut {
   depth: number;
   nx: number;
@@ -77,6 +79,8 @@ export function smoothstep(a: number, b: number, x: number): number {
 export const WORLD_SIZE = 2048;
 export const TERRAIN_CELLS = 512;
 export const WATER_LEVEL = -3.2;
+const ROADS = [MAIN_ROAD, NORTH_ROAD, BASE_TRACK];
+
 /** Radius of the flat flying field around the origin (m). */
 export const FIELD_RADIUS = 150;
 
@@ -98,8 +102,23 @@ export function terrainFunction(x: number, z: number, seed = 7): number {
   h -= lake * 13;
   // Gentle undulation on the field itself so it does not look like a table.
   h += fbm(x / 60, z / 60, seed + 3, 2) * 0.18 * (1 - far);
+  // The village stands on nearly level ground, at about the height of the field.
+  const toVillage = Math.hypot(x - VILLAGE_CENTRE[0], z - VILLAGE_CENTRE[1]);
+  const level = 1 - smoothstep(170, 330, toVillage);
+  h += (h * 0.12 + 0.3 - h) * level;
+  // Roads run on a low embankment wherever the ground would otherwise be wet.
+  let toRoad = Infinity;
+  for (const road of ROADS) toRoad = Math.min(toRoad, distanceToPath(road, x, z));
+  if (toRoad < 26) {
+    const bank = 1 - smoothstep(9, 26, toRoad);
+    const dry = WATER_LEVEL + 1.4;
+    if (h < dry) h += (dry - h) * bank;
+  }
   return h;
 }
+
+/** Middle of the level ground the village is built on. */
+export const VILLAGE_CENTRE: [number, number] = [-250, -290];
 
 export interface Capsule {
   ax: number;

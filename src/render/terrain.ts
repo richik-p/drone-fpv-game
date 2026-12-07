@@ -8,6 +8,7 @@
  */
 
 import * as THREE from 'three';
+import type { Warzone } from '../sim/warzone';
 import { fbm, FIELD_RADIUS, WATER_LEVEL, type World } from '../sim/world';
 import { waterNormalTexture } from './textures';
 
@@ -84,7 +85,8 @@ function detailTexture(): THREE.DataTexture {
  * vertex shader, so blades only grow where the ground is painted as grass and
  * take their colour from it.
  *
- * Needs `uDetail`, `uWater`, `uField` and a `COVER_TEX(uv)` macro in scope.
+ * Needs `uDetail`, `uMarks`, `uMarksSize`, `uWater`, `uField` and the macros
+ * `COVER_TEX(uv)` and `MARKS_TEX(uv)` in scope.
  */
 export const TERRAIN_COVER_GLSL = /* glsl */ `
   struct Cover {
@@ -135,12 +137,24 @@ export const TERRAIN_COVER_GLSL = /* glsl */ `
     float under = 1.0 - smoothstep(uWater - 2.8, uWater + 0.05, height);
     col *= mix(1.0, 0.30, under);
 
+    // What people and war have done to the ground: roads, trodden yards, burns and shell holes.
+    vec3 mk = MARKS_TEX(p / uMarksSize + 0.5).rgb;
+    float trodden = smoothstep(0.2, 0.75, mk.g + (dM.r - 0.5) * 0.25);
+    col = mix(col, dirt * mix(0.8, 1.25, dM.g), trodden * 0.9);
+    // The noise frays the edge of the asphalt and opens potholes in it.
+    float asphalt = smoothstep(0.40, 0.56, mk.r + (dM.b - 0.5) * 0.2 - smoothstep(0.78, 0.9, dM.r) * 0.5);
+    vec3 tarmac = vec3(0.105, 0.1, 0.095) * mix(0.72, 1.2, dM.g) * mix(0.9, 1.1, dF.r);
+    col = mix(col, tarmac, asphalt);
+    float burnt = smoothstep(0.15, 0.85, mk.b + (dM.g - 0.5) * 0.3);
+    col = mix(col, col * 0.22 + vec3(0.008), burnt * 0.9);
+
     Cover c;
     c.color = col;
     c.field = field;
-    c.rock = tRockLocal;
+    c.rock = max(tRockLocal, asphalt);
     c.shore = tShoreLocal;
     c.grass = (1.0 - worn * 1.6) * (1.0 - bare) * (1.0 - tRockLocal) * (1.0 - tShoreLocal) * (1.0 - alt * 0.5);
+    c.grass *= (1.0 - asphalt) * (1.0 - trodden) * (1.0 - burnt);
     c.grass = clamp(c.grass, 0.0, 1.0);
     return c;
   }
@@ -152,13 +166,16 @@ export class Terrain {
   readonly water: THREE.Mesh;
   /** Tiling noise the ground colour is built from; the grass shader reads it too. */
   readonly detail: THREE.DataTexture;
+  /** Roads, yards, burns and craters painted over the whole map: R asphalt, G bare earth, B burnt. */
+  readonly marks: THREE.Texture;
   private readonly waterNormal: THREE.Texture;
   private readonly waterTime = { value: 0 };
 
-  constructor(world: World) {
+  constructor(world: World, warzone: Warzone) {
     const detail = detailTexture();
     this.detail = detail;
-    this.ground = new THREE.Mesh(buildGroundGeometry(world), groundMaterial(detail));
+    this.marks = marksTexture(world, warzone);
+    this.ground = new THREE.Mesh(buildGroundGeometry(world), groundMaterial(detail, this.marks, world.size));
     this.ground.receiveShadow = true;
     this.ground.castShadow = false;
     this.ground.matrixAutoUpdate = false;
@@ -213,6 +230,87 @@ export class Terrain {
     this.waterNormal.offset.set(time * 0.006, time * 0.0035);
     this.waterTime.value = time;
   }
+}
+
+/**
+ * Paint the roads, yards, burns and shell holes into one texture covering the
+ * map at one texel per metre. Edges are drawn soft on purpose: the shader
+ * thresholds them, which gives a clean line finer than a texel.
+ */
+function marksTexture(world: World, wz: Warzone): THREE.Texture {
+  const n = 2048;
+  const c = document.createElement('canvas');
+  c.width = c.height = n;
+  const g = c.getContext('2d')!;
+  g.fillStyle = '#000';
+  g.fillRect(0, 0, n, n);
+  g.globalCompositeOperation = 'lighter';
+  const k = n / world.size;
+  const px = (v: number): number => (v + world.size / 2) * k;
+  const stroke = (points: [number, number][], width: number, channel: string, strength: number): void => {
+    g.lineCap = 'round';
+    g.lineJoin = 'round';
+    // Four passes of growing width add up to a soft-edged band.
+    for (const grow of [-1.2, 0, 1.2, 2.4]) {
+      g.strokeStyle = channel.replace('A', String(strength / 4));
+      g.lineWidth = Math.max(0.5, width * k + grow);
+      g.beginPath();
+      points.forEach(([x, z], i) => (i === 0 ? g.moveTo(px(x), px(z)) : g.lineTo(px(x), px(z))));
+      g.stroke();
+    }
+  };
+  const disc = (x: number, z: number, radius: number, stops: [number, string][]): void => {
+    const r = Math.max(1.5, radius * k);
+    const grad = g.createRadialGradient(px(x), px(z), 0, px(x), px(z), r);
+    for (const [t, col] of stops) grad.addColorStop(t, col);
+    g.fillStyle = grad;
+    g.fillRect(px(x) - r, px(z) - r, r * 2, r * 2);
+  };
+  for (const road of wz.roads) {
+    if (road.kind === 'asphalt') {
+      // A dirt verge under and beside the asphalt.
+      stroke(road.points, road.width + 3.5, 'rgba(0,255,0,A)', 0.55);
+      stroke(road.points, road.width, 'rgba(255,0,0,A)', 1);
+    } else {
+      stroke(road.points, road.width, 'rgba(0,255,0,A)', 0.85);
+    }
+  }
+  for (const m of wz.marks) {
+    if (m.kind === 'yard') {
+      disc(m.x, m.z, m.radius, [
+        [0, 'rgba(0,255,0,0.6)'],
+        [0.6, 'rgba(0,255,0,0.45)'],
+        [1, 'rgba(0,255,0,0)'],
+      ]);
+    } else if (m.kind === 'scorch') {
+      disc(m.x, m.z, m.radius * 1.3, [
+        [0, 'rgba(0,0,255,0.95)'],
+        [0.55, 'rgba(0,0,255,0.6)'],
+        [1, 'rgba(0,0,255,0)'],
+      ]);
+    } else {
+      // Thrown earth around a dark middle.
+      disc(m.x, m.z, m.radius * 1.9, [
+        [0, 'rgba(0,255,0,0.3)'],
+        [0.45, 'rgba(0,255,0,0.75)'],
+        [1, 'rgba(0,255,0,0)'],
+      ]);
+      disc(m.x, m.z, m.radius, [
+        [0, 'rgba(0,0,255,0.9)'],
+        [0.7, 'rgba(0,0,255,0.5)'],
+        [1, 'rgba(0,0,255,0)'],
+      ]);
+    }
+  }
+  const tex = new THREE.CanvasTexture(c);
+  tex.flipY = false;
+  tex.colorSpace = THREE.NoColorSpace;
+  tex.wrapS = tex.wrapT = THREE.ClampToEdgeWrapping;
+  tex.generateMipmaps = true;
+  tex.minFilter = THREE.LinearMipmapLinearFilter;
+  tex.magFilter = THREE.LinearFilter;
+  tex.anisotropy = 4;
+  return tex;
 }
 
 function buildGroundGeometry(world: World): THREE.BufferGeometry {
@@ -274,7 +372,7 @@ function buildGroundGeometry(world: World): THREE.BufferGeometry {
   return geo;
 }
 
-function groundMaterial(detail: THREE.Texture): THREE.MeshStandardMaterial {
+function groundMaterial(detail: THREE.Texture, marks: THREE.Texture, size: number): THREE.MeshStandardMaterial {
   const mat = new THREE.MeshStandardMaterial({
     color: 0xffffff,
     roughness: 0.92,
@@ -285,6 +383,8 @@ function groundMaterial(detail: THREE.Texture): THREE.MeshStandardMaterial {
   });
   mat.onBeforeCompile = (shader) => {
     shader.uniforms.uDetail = { value: detail };
+    shader.uniforms.uMarks = { value: marks };
+    shader.uniforms.uMarksSize = { value: size };
     shader.uniforms.uWater = { value: WATER_LEVEL };
     shader.uniforms.uField = { value: FIELD_RADIUS };
     shader.vertexShader = shader.vertexShader
@@ -297,11 +397,14 @@ function groundMaterial(detail: THREE.Texture): THREE.MeshStandardMaterial {
         varying vec3 vTerrainPos;
         varying vec3 vTerrainNormal;
         uniform sampler2D uDetail;
+        uniform sampler2D uMarks;
+        uniform float uMarksSize;
         uniform float uWater;
         uniform float uField;
         float tRock = 0.0;
         float tShore = 0.0;
         #define COVER_TEX(uv) texture2D(uDetail, uv)
+        #define MARKS_TEX(uv) texture2D(uMarks, uv)
         ${TERRAIN_COVER_GLSL}`,
       )
       .replace(

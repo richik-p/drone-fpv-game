@@ -9,9 +9,11 @@ import type { Scenery } from '../sim/map';
 import type { WindConfig, World } from '../sim/world';
 import type { ResolvedLayout } from '../training/types';
 import { CourseView, type CourseState } from './course';
-import { Environment, SKY_PRESETS } from './environment';
+import { Effects } from './effects';
+import { Environment, SKY_PRESETS, type SkyPreset } from './environment';
 import { Grass } from './grass';
 import { lensModel, PostChain, projectThroughLens, type LensModel } from './post';
+import { Props } from './props';
 import { QuadModel } from './quadModel';
 import { Structures, Windsock } from './scenery';
 import { Terrain } from './terrain';
@@ -85,6 +87,7 @@ export class GameView {
   private readonly trees: Trees;
   private readonly grass: Grass;
   private readonly windsock: Windsock;
+  private readonly effects: Effects;
   private readonly course = new CourseView();
   private quad: QuadModel;
   private ghost: QuadModel;
@@ -110,13 +113,16 @@ export class GameView {
     // Keep the sky box inside the far plane.
     this.env.sky.scale.setScalar(15000);
 
-    this.terrain = new Terrain(world);
+    this.terrain = new Terrain(world, scenery.warzone);
     this.scene.add(this.terrain.group);
     this.trees = new Trees(scenery.trees, world.size);
     this.scene.add(this.trees.group);
-    this.grass = new Grass(world, this.terrain.detail, 130000);
+    this.grass = new Grass(world, this.terrain.detail, this.terrain.marks, 130000);
     this.scene.add(this.grass.mesh);
     this.scene.add(new Structures(scenery).group);
+    this.scene.add(new Props(scenery.warzone).mesh);
+    this.effects = new Effects(scenery.warzone.smokes);
+    this.scene.add(this.effects.group);
     this.windsock = new Windsock(scenery.windsock);
     this.scene.add(this.windsock.group);
     this.scene.add(this.course.group);
@@ -130,7 +136,21 @@ export class GameView {
     this.scene.add(this.camera);
     this.post = new PostChain(this.renderer, this.scene, this.camera, { bloom: true, samples: 4 });
     this.setQuality(quality);
-    this.env.apply(SKY_PRESETS.afternoon!);
+    this.applySky(SKY_PRESETS.afternoon!);
+  }
+
+  private applySky(preset: SkyPreset): void {
+    this.env.apply(preset);
+    // Smoke is lit by hand: roughly what a matt surface would get from this sun and sky.
+    const c = new THREE.Color(preset.sunColor);
+    const k = preset.sunIntensity / Math.PI;
+    const sky = preset.envIntensity * 0.9;
+    this.effects.setLight(c.r * k + sky, c.g * k + sky, c.b * k + sky * 1.05);
+  }
+
+  /** Flash, fire and smoke at a point. */
+  explode(x: number, y: number, z: number, big: boolean): void {
+    this.effects.explode(x, y, z, big);
   }
 
   setQuality(name: QualityName): void {
@@ -144,7 +164,7 @@ export class GameView {
 
   setSky(name: string): void {
     const preset = SKY_PRESETS[name];
-    if (preset) this.env.apply(preset);
+    if (preset) this.applySky(preset);
   }
 
   setCameraSettings(s: CameraSettings): void {
@@ -258,6 +278,7 @@ export class GameView {
     this.terrain.update(f.time);
     this.trees.update(cam.position, f.time, f.wind);
     this.grass.update(cam.position, f.time, f.wind);
+    this.effects.update(f.dt, f.wind, cam.position);
     this.windsock.update(f.wind, f.time);
     this.course.update(f.course ?? NO_COURSE, f.time);
 

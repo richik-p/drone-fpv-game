@@ -73,7 +73,7 @@ export class Grass {
   /**
    * @param blades most blades ever drawn (the "high" setting)
    */
-  constructor(world: World, detail: THREE.Texture, blades: number) {
+  constructor(world: World, detail: THREE.Texture, marks: THREE.Texture, blades: number) {
     this.total = blades;
     // One blade: a tapered strip, 1 wide and 1 tall, bent and scaled in the shader.
     const levels = [0, 0.38, 0.72, 1];
@@ -116,6 +116,8 @@ export class Grass {
       Object.assign(shader.uniforms, u, {
         uHeights: { value: heights },
         uDetail: { value: detail },
+        uMarks: { value: marks },
+        uMarksSize: { value: world.size },
         uWater: { value: WATER_LEVEL },
         uField: { value: FIELD_RADIUS },
         uGrid: { value: new THREE.Vector3(world.size / 2, world.size / world.cells, world.cells) },
@@ -132,11 +134,14 @@ export class Grass {
           uniform vec3 uPads[${MAX_PADS}];
           uniform sampler2D uHeights;
           uniform sampler2D uDetail;
+          uniform sampler2D uMarks;
+          uniform float uMarksSize;
           uniform float uWater;
           uniform float uField;
           uniform vec3 uGrid; // half size, cell size, cells
           varying vec3 vGrassColor;
           #define COVER_TEX(uv) textureLod(uDetail, uv, 0.0)
+          #define MARKS_TEX(uv) textureLod(uMarks, uv, 0.0)
           ${TERRAIN_COVER_GLSL}
 
           // Same interpolation as World.heightAt: two triangles per cell, split along (1,0)-(0,1).

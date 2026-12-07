@@ -22,6 +22,11 @@ const TEXTURE_METRES: Record<Surface, number> = {
   containerB: 2.6,
   containerC: 2.6,
   wood: 2,
+  brick: 2,
+  plaster: 3,
+  panel: 3,
+  rubble: 1.6,
+  sandbag: 1.2,
 };
 
 function boxesGeometry(boxes: StructBox[], metres: number): THREE.BufferGeometry {

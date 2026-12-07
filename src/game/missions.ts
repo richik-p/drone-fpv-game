@@ -1,0 +1,273 @@
+/**
+ * The campaign: seven operations over the Brackenfield map, as data.
+ *
+ * Fiction only. The other side is never named, nobody is shown, and the things
+ * to find and hit are vehicles, stores and aerials. Sentry posts are automatic.
+ *
+ * Positions come from the map generator by name, so a mission cannot drift
+ * out of step with the buildings it is flown through.
+ */
+
+import type { Scenery } from '../sim/map';
+import { MAIN_ROAD } from '../sim/warzone';
+import type { CheckpointDef, MissionDef, TargetDef, TargetKind } from './missionTypes';
+
+const FIELD_LAUNCH = { x: 0, z: 40, heading: 0 };
+
+export function buildMissions(scenery: Scenery): MissionDef[] {
+  const wz = scenery.warzone;
+  const place = (name: string): { x: number; z: number; heading?: number } => {
+    const p = wz.places[name];
+    if (!p) throw new Error(`map has no place called ${name}`);
+    return p;
+  };
+  /** A checkpoint in a named opening of a building, a little smaller than the hole. */
+  const through = (name: string, shrink = 0.86): CheckpointDef => {
+    const o = wz.openings.find((q) => q.name === name);
+    if (!o) throw new Error(`map has no opening called ${name}`);
+    return { x: o.x, z: o.z, agl: o.agl, radius: (Math.min(o.width, o.height) / 2) * shrink };
+  };
+  const target = (id: string, kind: TargetKind, label: string, spot: string): TargetDef => {
+    const p = place(spot);
+    return { id, kind, label, x: p.x, z: p.z, heading: p.heading ?? 0 };
+  };
+  const at = (spot: string): { x: number; z: number } => ({ x: place(spot).x, z: place(spot).z });
+  const launchAt = (spot: string): { x: number; z: number; heading: number } => ({ x: place(spot).x, z: place(spot).z, heading: place(spot).heading ?? 0 });
+
+  // The convoy drives the main road westward from the east edge of the map to the road block.
+  const stop = place('convoyStop');
+  const convoyRoad: [number, number][] = [...MAIN_ROAD.slice(6, 12)].reverse();
+  convoyRoad.push([stop.x, stop.z]);
+  const [e0x, e0z] = MAIN_ROAD[11]!;
+  const [e1x, e1z] = MAIN_ROAD[12]!;
+  const el = Math.hypot(e1x - e0x, e1z - e0z);
+  const convoy = (id: string, kind: TargetKind, label: string, back: number): TargetDef => {
+    // Each vehicle starts further back along the road than the one in front.
+    const sx = e0x + ((e1x - e0x) / el) * back;
+    const sz = e0z + ((e1z - e0z) / el) * back;
+    const points: [number, number][] = back > 0 ? [[sx, sz], ...convoyRoad] : convoyRoad;
+    return { id, kind, label, x: sx, z: sz, heading: Math.PI / 2, path: { points, speed: 9, loop: false } };
+  };
+
+  return [
+    {
+      id: 'first-light',
+      title: 'First Light',
+      summary: 'Scout the road block north of the field and mark what is parked there.',
+      briefing: [
+        'A road block has gone up on the road north of our field. Go and look at it.',
+        'Follow the markers out along the road and through the gap in the barriers.',
+        'Two trucks are parked on the verge. Put the centre of the picture on each one and hold it there until it is marked. You must be within 70 metres with a clear view.',
+        'Then bring the drone home and land on the pad.',
+        'You have three drones. Lose one and the next lifts from the pad.',
+      ],
+      launch: FIELD_LAUNCH,
+      drones: 3,
+      timeLimit: 300,
+      parTime: 110,
+      targets: [target('truck-a', 'truck', 'Truck', 'op.truckA'), target('truck-b', 'truck', 'Truck', 'op.truckB')],
+      stages: [
+        {
+          type: 'route',
+          text: 'Follow the markers to the road block',
+          checkpoints: [{ x: 0, z: -40, agl: 5, radius: 7 }, { x: 10, z: -150, agl: 5, radius: 7 }, { x: -24, z: -172, agl: 4, radius: 5 }, through('checkpoint.lane')],
+        },
+        { type: 'tag', text: 'Mark both trucks', targets: ['truck-a', 'truck-b'] },
+        { type: 'return', text: 'Return to the pad and land' },
+      ],
+      jammers: [],
+      lookouts: [],
+      stars: [1150, 1600],
+    },
+    {
+      id: 'eyes-on',
+      title: 'Eyes On',
+      summary: 'Find four things hidden around the ruined village.',
+      briefing: [
+        'You launch from the tree line south of the village.',
+        'Four things need marking: a stack of stores inside the warehouse, a dish aerial behind the big block, a fuel truck at the filling station and a mast near the water tower.',
+        'Some can only be seen through a doorway or a hole in a wall. Find the angle.',
+        'Mind the wires along the north side of the street.',
+        'Come back and land when all four are marked.',
+      ],
+      launch: launchAt('op.southLaunch'),
+      drones: 3,
+      timeLimit: 360,
+      parTime: 150,
+      targets: [
+        target('stores', 'crate', 'Stores', 'op.wareCrate'),
+        target('dish', 'dish', 'Dish', 'op.blockDish'),
+        target('fuel', 'fuel', 'Fuel truck', 'op.stationFuel'),
+        target('mast', 'mast', 'Mast', 'op.towerMast'),
+      ],
+      stages: [
+        { type: 'tag', text: 'Mark the four targets', targets: ['stores', 'dish', 'fuel', 'mast'] },
+        { type: 'return', text: 'Return to the launch point and land' },
+      ],
+      jammers: [],
+      lookouts: [],
+      stars: [1250, 1700],
+    },
+    {
+      id: 'courier',
+      title: 'Courier',
+      summary: 'Carry supplies to the farm and to the dump in the woods, past a sentry post.',
+      briefing: [
+        'Two parties are waiting for supplies. Land inside each marked circle and stop; the load comes off by itself. Then take off again.',
+        'First the farm beside the silos, then the dump in the woods to the south-east.',
+        'A sentry post by the silos covers the farm. If it can see the drone for long, it shoots it down. The bar at the top fills while it can see you.',
+        'Buildings and trees hide you. Stay low and keep something between you and the post. Crossing open ground fast also helps.',
+        'There is a breeze from the west. Watch the smoke.',
+      ],
+      launch: FIELD_LAUNCH,
+      drones: 3,
+      timeLimit: 420,
+      parTime: 170,
+      wind: { speed: 4, heading: 0, gust: 0.35 },
+      targets: [],
+      stages: [
+        {
+          type: 'deliver',
+          text: 'Land in each drop circle',
+          drops: [
+            { ...at('op.farmDrop'), radius: 3, label: 'Farm' },
+            { ...at('op.campDrop'), radius: 3, label: 'Dump' },
+          ],
+        },
+        { type: 'return', text: 'Return to the pad and land' },
+      ],
+      jammers: [],
+      lookouts: [{ ...at('op.farmWatch'), height: 9, range: 150 }],
+      stars: [1350, 1900],
+    },
+    {
+      id: 'needle',
+      title: 'Threading the Needle',
+      summary: 'A timed run through the ruins: garage, filling station, archway, water tower, warehouse.',
+      briefing: [
+        'The only way across the village unseen is through it. Every marker on this run sits in a doorway, an archway or under a roof.',
+        'In order: in the front of the middle garage and out the back; under the filling-station canopy between the pumps; through the archway in the big block; between the legs of the water tower; in one end of the warehouse and out the other; then through the gap in the road block.',
+        'A jammer stands by the crossroads. The picture breaks up near it. Do not hang about there: a few seconds beside it and the link is gone.',
+        'Land in the circle beyond the road block to finish.',
+        'The clock matters on this one.',
+      ],
+      launch: launchAt('op.westLaunch'),
+      drones: 4,
+      timeLimit: 240,
+      parTime: 95,
+      targets: [],
+      stages: [
+        {
+          type: 'route',
+          text: 'Fly the markers through the ruins',
+          checkpoints: [
+            through('garages.bay2'),
+            through('garages.through'),
+            through('station.canopy'),
+            through('block.arch-south'),
+            through('block.arch'),
+            through('block.arch-north'),
+            through('tower.legs'),
+            through('warehouse.west'),
+            through('warehouse.lane'),
+            through('warehouse.east'),
+            through('checkpoint.lane'),
+          ],
+        },
+        { type: 'deliver', text: 'Land in the circle beyond the road block', drops: [{ ...at('op.extract'), radius: 3.5, label: 'Finish' }] },
+      ],
+      jammers: [{ ...at('op.crossJammer'), radius: 55 }],
+      lookouts: [],
+      stars: [1500, 2100],
+    },
+    {
+      id: 'blackout',
+      title: 'Blackout',
+      summary: 'Knock out a jammer mast, a dish and a fuel truck. Each hit costs a drone.',
+      briefing: [
+        'Three things are to be destroyed: the mast by the water tower, the dish behind the big block, and the fuel truck at the road block.',
+        'There is one way to do it: fly the drone into the target. It does not come back, and the next one lifts from the launch point.',
+        'The mast is a jammer. The picture gets worse the closer you get, so line up from a distance and commit.',
+        'Two sentry posts watch the village: one at the crossroads, one at the road block. Use the buildings.',
+        'Five drones. Three targets.',
+      ],
+      launch: launchAt('op.southLaunch'),
+      drones: 5,
+      timeLimit: 360,
+      parTime: 140,
+      targets: [
+        target('mast', 'mast', 'Jammer mast', 'op.towerMast'),
+        target('dish', 'dish', 'Dish', 'op.blockDish'),
+        target('fuel', 'fuel', 'Fuel truck', 'op.cpFuel'),
+      ],
+      stages: [{ type: 'strike', text: 'Destroy the three targets', targets: ['mast', 'dish', 'fuel'] }],
+      jammers: [{ ...at('op.towerMast'), radius: 75 }],
+      lookouts: [
+        { ...at('op.crossWatch'), height: 10, range: 150 },
+        { ...at('op.cpWatch'), height: 9, range: 140 },
+      ],
+      stars: [1650, 2300],
+    },
+    {
+      id: 'roadblock',
+      title: 'Convoy',
+      summary: 'Four vehicles are coming down the road from the east. Stop them before the road block.',
+      briefing: [
+        'A convoy has entered the valley from the east: three trucks and a fuel tanker, heading for the road block.',
+        'Meet it on the open road north-east of the field. A moving target has to be led: aim where it is going, not where it is.',
+        'Coming in from behind along the road is easier than from the side.',
+        'The sentry post at the road block covers the last stretch. The further east you catch them, the better.',
+        'Six drones. A breeze from the south-west.',
+      ],
+      launch: FIELD_LAUNCH,
+      drones: 6,
+      timeLimit: 170,
+      parTime: 85,
+      wind: { speed: 3, heading: -0.7, gust: 0.3 },
+      targets: [convoy('lead', 'truck', 'Lead truck', 0), convoy('tanker', 'fuel', 'Tanker', 26), convoy('truck-2', 'truck', 'Truck', 52), convoy('truck-3', 'truck', 'Rear truck', 78)],
+      stages: [{ type: 'strike', text: 'Stop the convoy', targets: ['lead', 'tanker', 'truck-2', 'truck-3'] }],
+      jammers: [],
+      lookouts: [{ ...at('op.cpWatch'), height: 9, range: 150 }],
+      stars: [1850, 2600],
+    },
+    {
+      id: 'long-reach',
+      title: 'Long Reach',
+      summary: 'Go in low through the woods, find the hidden dump, mark it, then finish it.',
+      briefing: [
+        'The dump in the woods to the south-east is where the convoy was going. It is guarded and jammed.',
+        'Go in low between the trees along the marked line. It is a long way out: expect the picture to weaken with distance.',
+        'Mark the dish and the stores first, so the position is recorded.',
+        'Then destroy the fuel truck and the jammer mast.',
+        'One sentry post, on the far side of the clearing. Four drones.',
+      ],
+      launch: { x: 0, z: 40, heading: -1.9 },
+      drones: 4,
+      timeLimit: 420,
+      parTime: 170,
+      sky: 'golden',
+      targets: [
+        target('dish', 'dish', 'Dish', 'op.campDish'),
+        target('stores', 'crate', 'Stores', 'op.campCrate'),
+        target('fuel', 'fuel', 'Fuel truck', 'op.campFuel'),
+        target('mast', 'mast', 'Jammer mast', 'op.campMast'),
+      ],
+      stages: [
+        {
+          type: 'route',
+          text: 'Go in low through the woods',
+          checkpoints: [
+            { x: 120, z: 72, agl: 4, radius: 8 },
+            { x: 236, z: 118, agl: 5, radius: 8 },
+            { x: 318, z: 148, agl: 5, radius: 7 },
+          ],
+        },
+        { type: 'tag', text: 'Mark the dish and the stores', targets: ['dish', 'stores'] },
+        { type: 'strike', text: 'Destroy the fuel truck and the mast', targets: ['fuel', 'mast'] },
+      ],
+      jammers: [{ ...at('op.campMast'), radius: 70 }],
+      lookouts: [{ ...at('op.campWatch'), height: 9, range: 120 }],
+      stars: [1750, 2450],
+    },
+  ];
+}
