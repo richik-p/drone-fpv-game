@@ -7,6 +7,7 @@ dist-single/
 .claude/
 # The export: the secret key, and pilots' flight data. Never commit either.
 .env.export
+.env.export.txt
 .env.*.local
 dataset/
 dataset-*/

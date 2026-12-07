@@ -45,13 +45,30 @@ function parseArgs(argv) {
   return out;
 }
 
+/** The key out of the text of a .env.export file, or null. Quotes, spaces, an "export " in front and a comment after are all fine. */
+export function keyFromFile(text) {
+  for (const line of text.split(/\r?\n/)) {
+    const m = /^\s*(?:export\s+)?SUPABASE_SECRET_KEY\s*=(.*)$/.exec(line);
+    if (!m) continue;
+    let v = m[1].trim();
+    const quoted = /^(["'])(.*)\1/.exec(v);
+    if (quoted) v = quoted[2];
+    else v = v.replace(/\s+#.*$/, '');
+    v = v.trim();
+    if (v) return v;
+  }
+  return null;
+}
+
 function secretKey() {
-  if (process.env.SUPABASE_SECRET_KEY) return process.env.SUPABASE_SECRET_KEY.trim();
-  const file = join(root, '.env.export');
-  if (!existsSync(file)) return null;
-  for (const line of readFileSync(file, 'utf8').split(/\r?\n/)) {
-    const m = /^\s*SUPABASE_SECRET_KEY\s*=\s*(.*)\s*$/.exec(line);
-    if (m) return m[1].replace(/^["']|["']$/g, '').trim() || null;
+  if (process.env.SUPABASE_SECRET_KEY) return process.env.SUPABASE_SECRET_KEY.trim().replace(/^(["'])(.*)\1$/, '$2');
+  // Notepad likes to add ".txt"; accept that rather than send someone hunting for a hidden extension.
+  for (const name of ['.env.export', '.env.export.txt']) {
+    const file = join(root, name);
+    if (existsSync(file)) {
+      const key = keyFromFile(readFileSync(file, 'utf8'));
+      if (key) return key;
+    }
   }
   return null;
 }
