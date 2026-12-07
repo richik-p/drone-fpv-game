@@ -3,9 +3,9 @@
  * none of them touch the simulation.
  */
 
-import type { FlightMode, Sticks } from '../sim/controller';
+import type { Sticks } from '../sim/controller';
 import { rankFor, type CampaignStore } from '../game/campaign';
-import { ASSIST_INFO, type Assist, type CampaignProgress, type MissionDef, type MissionResult } from '../game/missionTypes';
+import { ASSIST_INFO, ASSIST_ORDER, type Assist, type CampaignProgress, type MissionDef, type MissionResult } from '../game/missionTypes';
 import type { Settings } from '../game/settings';
 import type { InputManager, InputSource } from '../input/manager';
 import { MappingWizard, sticksFromProfile, WIZARD_PROMPTS, type InputProfile } from '../input/profile';
@@ -247,7 +247,7 @@ export function missionBriefingScreen(
   const assistNote = h('p', { class: 'help' });
   const drawAssist = (current: Assist): void => {
     clear(assistRow);
-    for (const key of ['angle', 'limit', 'acro'] as Assist[]) {
+    for (const key of ASSIST_ORDER) {
       const info = ASSIST_INFO[key];
       assistRow.append(
         h(
@@ -863,31 +863,12 @@ export function freeFlightScreen(settings: Settings, a: { changed(): void; fly()
             ch();
           }),
           selectField(
-            'Flight mode',
-            'Acro is what FPV pilots fly. Angle and horizon level the quad for you and teach habits you must unlearn.',
-            [
-              ['acro', 'Acro (rate)'],
-              ['angle', 'Angle (self-levelling)'],
-              ['horizon', 'Horizon'],
-            ],
-            settings.freeMode,
+            'Flight assist',
+            'Easy holds its height and levels itself. Full acro is how real FPV quads are flown.',
+            ASSIST_ORDER.map((k) => [k, ASSIST_INFO[k].label] as [string, string]),
+            settings.freeAssist,
             (v) => {
-              settings.freeMode = v as FlightMode;
-              ch();
-            },
-          ),
-          selectField(
-            'Tilt limit',
-            'Acro only. Stops the quad tipping past this angle without levelling it.',
-            [
-              ['0', 'Off'],
-              ['25', '25 degrees'],
-              ['35', '35 degrees'],
-              ['45', '45 degrees'],
-            ],
-            String(settings.freeTrainerLimit),
-            (v) => {
-              settings.freeTrainerLimit = Number(v);
+              settings.freeAssist = v as Assist;
               ch();
             },
           ),

@@ -631,7 +631,7 @@ class Game {
     this.shake = 0;
     this.configureFlight({
       quad: def.quad ?? 'freestyle5',
-      mode: assist === 'angle' ? 'angle' : 'acro',
+      mode: assist === 'angle' || assist === 'easy' ? 'angle' : 'acro',
       trainer: assist === 'limit' ? 55 : 0,
       rates: this.settings.rates,
       wind: def.wind ?? CALM,
@@ -696,8 +696,8 @@ class Game {
     const y = this.world.heightAt(start.x, start.z) + SPAWN_HEIGHT;
     this.configureFlight({
       quad: st.quad,
-      mode: st.freeMode,
-      trainer: st.freeTrainerLimit,
+      mode: st.freeAssist === 'angle' || st.freeAssist === 'easy' ? 'angle' : 'acro',
+      trainer: st.freeAssist === 'limit' ? 55 : 0,
       rates: st.rates,
       wind: st.freeWind > 0 ? { speed: st.freeWind, heading: 0.6, gust: st.freeWind > 2.8 ? 0.45 : 0.15 } : CALM,
       batteryUsed: 0,

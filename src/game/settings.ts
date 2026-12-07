@@ -1,9 +1,8 @@
 /** Pilot settings, kept in the browser's local storage. No account, no server. */
 
-import type { FlightMode } from '../sim/controller';
 import { DEFAULT_RATES, type RatesProfile } from '../sim/rates';
 import type { QualityName } from '../render/view';
-import type { Assist } from './missionTypes';
+import { ASSIST_ORDER, type Assist } from './missionTypes';
 
 export interface Settings {
   rates: RatesProfile;
@@ -28,15 +27,16 @@ export interface Settings {
   camera: 'fpv' | 'chase';
   /** Extra video delay in the FPV view (ms). See design decision D-13. */
   linkDelay: number;
-  /** Free flight only. */
-  freeMode: FlightMode;
-  freeTrainerLimit: number;
+  /** Free flight only: how much the flight controller helps. */
+  freeAssist: Assist;
   freeWind: number;
   freeBattery: boolean;
   /** Where free flight starts: field, village, road or roadblock. */
   freeStart: string;
   /** How much the flight controller helps in the campaign. */
   opsAssist: Assist;
+  /** Version of these settings, so a new default can be offered once to someone who already has saved settings. */
+  schema: number;
 }
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -54,12 +54,12 @@ export const DEFAULT_SETTINGS: Settings = {
   showSticks: true,
   camera: 'fpv',
   linkDelay: 0,
-  freeMode: 'acro',
-  freeTrainerLimit: 0,
+  freeAssist: 'easy',
   freeWind: 0,
   freeBattery: true,
   freeStart: 'field',
-  opsAssist: 'angle',
+  opsAssist: 'easy',
+  schema: 2,
 };
 
 const KEY = 'sticktime.settings.v1';
@@ -85,7 +85,14 @@ export function loadSettings(store: Pick<Storage, 'getItem'>): Settings {
     else out.rates = cloneRates(DEFAULT_SETTINGS.rates);
     if (!['low', 'medium', 'high'].includes(out.quality)) out.quality = 'medium';
     out.throttleLimit = Math.max(40, Math.min(100, out.throttleLimit));
-    if (!['angle', 'limit', 'acro'].includes(out.opsAssist)) out.opsAssist = 'angle';
+    if (!ASSIST_ORDER.includes(out.opsAssist)) out.opsAssist = 'easy';
+    if (!ASSIST_ORDER.includes(out.freeAssist)) out.freeAssist = 'easy';
+    // Settings saved before the Easy assist existed: start those pilots in it once; they can change it back.
+    if (!(typeof saved.schema === 'number' && saved.schema >= 2)) {
+      out.opsAssist = 'easy';
+      out.freeAssist = 'easy';
+    }
+    out.schema = DEFAULT_SETTINGS.schema;
     if (out.camera !== 'chase') out.camera = 'fpv';
   } catch {
     /* corrupt or blocked storage: fall back to defaults */
