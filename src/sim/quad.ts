@@ -7,7 +7,7 @@
 import { Quaternion, Vector3 } from 'three';
 import { Battery } from './battery';
 import { ALT_HOLD_ARM_MAX, FlightController, type ControllerConfig, type Sticks, type VerticalState } from './controller';
-import { AIR_DENSITY, GRAVITY, type QuadParams } from './params';
+import { AIR_DENSITY, DEFAULT_TOUGHNESS, GRAVITY, MOTOR_EFFICIENCY, type QuadParams, type Toughness } from './params';
 import type { ContactOut, FoliageOut, SimWorld } from './world';
 
 export interface EffectToggles {
@@ -89,7 +89,6 @@ const WATER_PLANE = 1.6;
 /** Events kept if nobody reads them. */
 const MAX_EVENTS = 24;
 
-const MOTOR_EFFICIENCY = 0.72;
 /** Multiplier on the Cheeseman-Bennett term (1 = single rotor). Estimate. */
 const GE_GAIN = 3;
 /** Largest thrust gain ground effect may give. Estimate. */
@@ -172,6 +171,8 @@ export class Quad {
   readonly events: QuadEvent[] = [];
 
   private readonly kT: number;
+  private readonly tough: Toughness;
+  private readonly efficiency: number;
   private readonly invInertia: Vector3;
   private readonly rng = mulberry32(1234567);
   private readonly washNoise = new Float64Array(4);
@@ -188,6 +189,8 @@ export class Quad {
     this.fc = new FlightController(params, controller);
     this.battery = new Battery(params.battery);
     this.kT = params.maxThrust / (params.maxOmega * params.maxOmega);
+    this.tough = params.toughness ?? DEFAULT_TOUGHNESS;
+    this.efficiency = params.motorEfficiency ?? MOTOR_EFFICIENCY;
     this.invInertia = new Vector3(1 / params.inertia.x, 1 / params.inertia.y, 1 / params.inertia.z);
   }
 
@@ -441,7 +444,7 @@ export class Quad {
     }
 
     // ----- battery
-    const current = p.idleCurrent + (this.armed ? Math.min(mechPower / (MOTOR_EFFICIENCY * Math.max(volts, 1)), p.maxMotorCurrent * 4) : 0);
+    const current = p.idleCurrent + (this.armed ? Math.min(mechPower / (this.efficiency * Math.max(volts, 1)), p.maxMotorCurrent * 4) : 0);
     this.battery.step(dt, current);
     if (this.armed && this.battery.soc <= 0 && this.effects.batterySag && !this.battery.infinite) {
       // Pack is flat: the ESCs brown out.
@@ -568,8 +571,8 @@ export class Quad {
     // ----- crash rules
     if (this.armed) {
       const speed = this.vel.length();
-      if (obstacleImpact > 2.6) this.crash('obstacle');
-      else if (groundImpact > 6 || (groundImpact > 0 && speed > 14)) this.crash('ground');
+      if (obstacleImpact > this.tough.obstacle) this.crash('obstacle');
+      else if (groundImpact > this.tough.ground || (groundImpact > 0 && speed > 14)) this.crash('ground');
       tmpA.set(0, 1, 0).applyQuaternion(q);
       if (this.onGround && tmpA.y < 0.25) {
         this.invertedTime += dt;
@@ -615,7 +618,7 @@ export class Quad {
     if (this.crashed || !this.armed) {
       v.multiplyScalar(Math.exp(-FOLIAGE_WRECK_DRAG * thick * dt));
     } else {
-      const broke = (speed > FOLIAGE_BREAK_SPEED && thick > 0.12) || (depth > FOLIAGE_CORE && speed > FOLIAGE_CORE_SPEED);
+      const broke = (speed > this.tough.foliage && thick > 0.12) || (depth > FOLIAGE_CORE && speed > FOLIAGE_CORE_SPEED);
       v.multiplyScalar(Math.exp(-(FOLIAGE_DRAG + FOLIAGE_DRAG2 * speed) * thick * dt));
       // Twigs catch one arm, then another: a restless push on all three axes.
       // (Noise smoothed to about 9 Hz, then scaled back up to unit strength.)

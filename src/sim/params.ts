@@ -69,7 +69,29 @@ export interface QuadParams {
   /** Avionics / VTX idle draw (A). */
   idleCurrent: number;
   battery: BatteryParams;
+  /** Share of electrical power that reaches the shaft. Left out: MOTOR_EFFICIENCY. */
+  motorEfficiency?: number;
+  /**
+   * How hard a knock the airframe survives (closing speed, m/s). Left out, the
+   * simulation's own defaults apply (DEFAULT_TOUGHNESS): the reference
+   * aircraft do not set it.
+   */
+  toughness?: Toughness;
 }
+
+export interface Toughness {
+  /** Hardest hit on a wall, a trunk or the side of anything (m/s). */
+  obstacle: number;
+  /** Hardest arrival on the ground or on top of something (m/s). */
+  ground: number;
+  /** Fastest pass through the outer foliage of a tree (m/s). */
+  foliage: number;
+}
+
+export const DEFAULT_TOUGHNESS: Toughness = { obstacle: 2.6, ground: 6, foliage: 10 };
+
+/** Share of electrical power that reaches the shaft, for an aircraft that does not say. Estimate for a five-inch class motor and ESC. */
+export const MOTOR_EFFICIENCY = 0.72;
 
 export interface BatteryParams {
   cells: number;
@@ -80,7 +102,7 @@ export interface BatteryParams {
 
 const SQRT1_2 = Math.SQRT1_2;
 
-function xLayout(wheelbase: number): MotorLayout[] {
+export function xLayout(wheelbase: number): MotorLayout[] {
   const d = (wheelbase / 2) * SQRT1_2;
   // Betaflight "props in" motor order: 1 rear-right, 2 front-right, 3 rear-left, 4 front-left.
   return [
@@ -91,7 +113,7 @@ function xLayout(wheelbase: number): MotorLayout[] {
   ];
 }
 
-function contacts(wheelbase: number, height: number) {
+export function contacts(wheelbase: number, height: number) {
   const d = (wheelbase / 2) * SQRT1_2 + 0.02;
   return [
     { x: d, y: -height * 0.4, z: d },

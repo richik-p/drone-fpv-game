@@ -153,6 +153,11 @@ export interface Attitude {
   pitch: number;
 }
 
+/** Closed-loop natural frequencies the gains are designed for (rad/s), and the most a loop may outrun its motors. */
+const WN_RATE = 58;
+const WN_YAW = 26;
+const WN_TAU_MAX = 2.1;
+
 export class FlightController {
   readonly config: ControllerConfig;
   private readonly params: QuadParams;
@@ -220,12 +225,18 @@ export class FlightController {
       const kd = Math.max(0, 2 * zeta * wn * tau - 1) / g;
       return { kp, ki: kp * 7, kd, kff: ffFrac / g, limit };
     };
+    // A loop cannot usefully be asked to be much faster than its motors: with
+    // big, slow props the same bandwidth would need a derivative gain that is
+    // all noise. Past wn * tau = WN_TAU_MAX the bandwidth comes down with the
+    // motors, as a tuner would bring it down on a seven-inch. Both reference
+    // aircraft are inside the limit, so their gains are untouched.
+    const slow = Math.min(1, WN_TAU_MAX / (WN_RATE * tau));
     return [
-      design(gRoll, 58, 0.78, 0.55, 0.5),
-      design(gPitch, 58, 0.78, 0.55, 0.5),
+      design(gRoll, WN_RATE * slow, 0.78, 0.55, 0.5),
+      design(gPitch, WN_RATE * slow, 0.78, 0.55, 0.5),
       // Yaw has an order of magnitude less authority; the rotor reaction
       // torque gives it natural lead, so no D term (as in Betaflight defaults).
-      design(gYaw, 26, 0.5, 0.25, 0.4),
+      design(gYaw, WN_YAW * slow, 0.5, 0.25, 0.4),
     ];
   }
 
