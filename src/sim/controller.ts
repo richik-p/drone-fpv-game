@@ -63,6 +63,13 @@ export interface ControllerConfig {
   /** Fastest climb and descent height hold will command (m/s). */
   climbRate: number;
   sinkRate: number;
+  /**
+   * Position hold, on top of height hold: with the roll and pitch stick let go
+   * the aircraft brakes to a stop and stays where it stopped. Stands for what
+   * a GPS module lets a flight controller do; a game aid, not a model of any
+   * firmware's implementation.
+   */
+  posHold: boolean;
 }
 
 /** What height hold needs to know about the aircraft, in world terms. */
@@ -96,6 +103,7 @@ export const DEFAULT_CONTROLLER_CONFIG: ControllerConfig = {
   altHold: false,
   climbRate: 4,
   sinkRate: 3,
+  posHold: false,
 };
 
 /** Half-width of the "hold" band around the middle of the throttle stick in height hold. */
@@ -153,6 +161,13 @@ export interface Attitude {
   pitch: number;
 }
 
+/** Position hold: stick inside this counts as let go; tilt per m/s of speed and per metre of drift (deg); most it will tilt (deg); below this speed it starts holding the spot (m/s). */
+const POS_HOLD_STICK = 0.06;
+const POS_HOLD_GAIN = 6;
+const POS_HOLD_SPRING = 5;
+const POS_HOLD_MAX = 24;
+const POS_HOLD_SLOW = 1.5;
+
 /** Closed-loop natural frequencies the gains are designed for (rad/s), and the most a loop may outrun its motors. */
 const WN_RATE = 58;
 const WN_YAW = 26;
@@ -175,6 +190,9 @@ export class FlightController {
   /** Has left the ground since arming. Until then, a quad at rest stays at rest. */
   private flown = false;
   private offGround = 0;
+  /** Position hold: how far the aircraft has drifted from where it stopped, along and across its heading (m). */
+  private driftF = 0;
+  private driftR = 0;
   /** Motors at idle because the quad is sitting on the ground in height hold. */
   landed = false;
   /** Collective throttle sent to the mixer this step, 0..1 (for the OSD). */
@@ -269,6 +287,8 @@ export class FlightController {
     this.landed = false;
     this.flown = false;
     this.offGround = 0;
+    this.driftF = 0;
+    this.driftR = 0;
     this.throttleOut = 0;
     this.motorOut.fill(0);
     this.setpoint.roll = this.setpoint.pitch = this.setpoint.yaw = 0;
@@ -397,6 +417,21 @@ export class FlightController {
         const brake = (v: number): number => Math.max(-LANDING_BRAKE_MAX, Math.min(LANDING_BRAKE_MAX, -v * LANDING_BRAKE_GAIN)) * k;
         pitchWanted = pitchWanted * (1 - 0.8 * k) + brake(vert.vForward);
         rollWanted = rollWanted * (1 - 0.8 * k) + brake(vert.vRight);
+      } else if (cfg.posHold && cfg.altHold && vert && !this.landed && !vert.onGround && Math.abs(sticks.roll) < POS_HOLD_STICK && Math.abs(sticks.pitch) < POS_HOLD_STICK) {
+        // Stick let go: brake, and once nearly stopped hold the spot against wind and drift.
+        if (Math.hypot(vert.vForward, vert.vRight) < POS_HOLD_SLOW) {
+          this.driftF += vert.vForward * dt;
+          this.driftR += vert.vRight * dt;
+        } else {
+          this.driftF = 0;
+          this.driftR = 0;
+        }
+        const hold = (v: number, drift: number): number => Math.max(-POS_HOLD_MAX, Math.min(POS_HOLD_MAX, -v * POS_HOLD_GAIN - drift * POS_HOLD_SPRING));
+        pitchWanted = hold(vert.vForward, this.driftF);
+        rollWanted = hold(vert.vRight, this.driftR);
+      } else {
+        this.driftF = 0;
+        this.driftR = 0;
       }
       const rollErr = rollWanted - att.roll / DEG;
       const pitchErr = pitchWanted - att.pitch / DEG;

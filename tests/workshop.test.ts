@@ -1,0 +1,317 @@
+/**
+ * The workshop's progress, and what a build's functional parts do in flight.
+ */
+import { describe, expect, it } from 'vitest';
+import { MissionSession, DELIVER_REST_TIME, HOOK_HEIGHT, POINTS_DELIVERY, TAG_RANGE } from '../src/game/mission';
+import type { MissionDef } from '../src/game/missionTypes';
+import { buildMissions } from '../src/game/missions';
+import { BUILD_SLOTS, LEVEL_XP, WORKSHOP_KEY, Workshop, xpForFreeFlight, xpForLesson, xpForOperation } from '../src/game/workshop';
+import { buildScenery } from '../src/sim/map';
+import { AIRFRAMES, AIRFRAME_ORDER, BLUEPRINTS, FINISHES, SLOT_ORDER, buildQuad, stockLoadout } from '../src/sim/parts';
+import { Quad } from '../src/sim/quad';
+import { World } from '../src/sim/world';
+import type { KeyValueStore } from '../src/training/types';
+import { flatWorld } from './helpers';
+
+function memory(initial: Record<string, string> = {}): KeyValueStore & { data: Record<string, string> } {
+  const data = { ...initial };
+  return { data, getItem: (k) => data[k] ?? null, setItem: (k, v) => void (data[k] = v) };
+}
+
+function fresh(done: string[] = [], store = memory()) {
+  const w = new Workshop(store, { operationDone: (id) => done.includes(id) });
+  return { w, store, done };
+}
+
+describe('workshop progress', () => {
+  it('starts with two airframes, each stock, at level 1', () => {
+    const { w } = fresh();
+    expect(w.airframe).toBe('freestyle5');
+    expect(w.openAirframes()).toEqual(['freestyle5', 'whoop75']);
+    for (const id of AIRFRAME_ORDER) {
+      expect(w.level(id)).toBe(1);
+      expect(w.builds(id)).toHaveLength(BUILD_SLOTS);
+      expect(w.current(id).parts).toEqual(stockLoadout(id));
+    }
+    expect(w.build().stock).toBe(true);
+    expect(w.airframeRequirement('cine35')).toBe('Complete Open House');
+    expect(w.airframeRequirement('freestyle5')).toBe('');
+  });
+
+  it('levels an airframe with experience and says what each level opened', () => {
+    const { w } = fresh();
+    const a = w.award('freestyle5', 100);
+    expect(a.levelBefore).toBe(1);
+    expect(a.levelAfter).toBe(2);
+    expect(a.gained).toBe(100);
+    expect(a.unlocked.map((u) => u.id)).toEqual(expect.arrayContaining(['b4s-1500', 'guard-skids', 'orange']));
+    expect(a.toNext).toBe(LEVEL_XP[2]! - 100);
+    expect(a.progress).toBeCloseTo((100 - LEVEL_XP[1]!) / (LEVEL_XP[2]! - LEVEL_XP[1]!), 6);
+    // Another airframe is untouched.
+    expect(w.level('whoop75')).toBe(1);
+    // Nothing new without a new level.
+    expect(w.award('freestyle5', 10).unlocked).toEqual([]);
+    // Several levels at once open everything in between, once.
+    const big = w.award('freestyle5', 1000);
+    expect(big.levelAfter).toBeGreaterThan(5);
+    expect(new Set(big.unlocked.map((u) => u.id)).size).toBe(big.unlocked.length);
+    expect(big.unlocked.some((u) => u.kind === 'airframe' && u.id === 'racer5')).toBe(true);
+  });
+
+  it('stops at the airframe top level', () => {
+    const { w } = fresh();
+    const a = w.award('whoop75', 100000);
+    expect(a.levelAfter).toBe(AIRFRAMES.whoop75.maxLevel);
+    expect(a.progress).toBe(1);
+    expect(a.toNext).toBe(0);
+    expect(w.progress('whoop75').fraction).toBe(1);
+    for (const slot of SLOT_ORDER) for (const [pid] of AIRFRAMES.whoop75.pool[slot]) expect(w.partUnlocked('whoop75', slot, pid)).toBe(true);
+  });
+
+  it('opens airframes by what the pilot has done', () => {
+    const done: string[] = [];
+    const { w } = fresh(done);
+    expect(w.airframeUnlocked('cine35')).toBe(false);
+    expect(w.setAirframe('cine35')).toBe(false);
+    const before = w.openAirframes();
+    done.push('open-house');
+    expect(w.airframesOpenedSince(before).map((u) => u.id)).toEqual(['cine35']);
+    expect(w.setAirframe('cine35')).toBe(true);
+    expect(w.airframe).toBe('cine35');
+    expect(w.airframeUnlocked('racer5')).toBe(false);
+    w.award('freestyle5', LEVEL_XP[4]!);
+    expect(w.airframeUnlocked('racer5')).toBe(true);
+    expect(w.airframeUnlocked('longrange7')).toBe(false);
+    done.push('eyes-on');
+    expect(w.airframeUnlocked('longrange7')).toBe(true);
+  });
+
+  it('fits only parts that are open and that fit', () => {
+    const { w } = fresh();
+    expect(w.equip('freestyle5', 'battery', 'b4s-1500')).toBe(false);
+    expect(w.equip('freestyle5', 'battery', 'b1s-450')).toBe(false);
+    w.award('freestyle5', LEVEL_XP[1]!);
+    expect(w.isFresh('freestyle5', 'b4s-1500')).toBe(true);
+    expect(w.freshCount('freestyle5')).toBe(2);
+    expect(w.freshCount('freestyle5', 'battery')).toBe(1);
+    expect(w.equip('freestyle5', 'battery', 'b4s-1500')).toBe(true);
+    expect(w.build().parts.battery).toBe('b4s-1500');
+    expect(w.build().stock).toBe(false);
+    w.markSeen('freestyle5', 'battery');
+    expect(w.isFresh('freestyle5', 'b4s-1500')).toBe(false);
+    expect(w.freshCount('freestyle5')).toBe(1);
+    expect(w.setFinish('freestyle5', 'gold')).toBe(false);
+    expect(w.setFinish('freestyle5', 'orange')).toBe(true);
+    expect(w.build().look.accent).toBe(FINISHES.find((f) => f.id === 'orange')!.accent);
+    w.resetBuild('freestyle5');
+    expect(w.build().stock).toBe(true);
+  });
+
+  it('keeps five builds per airframe, and remembers them', () => {
+    const store = memory();
+    const { w } = fresh([], store);
+    w.award('freestyle5', 5000);
+    w.selectBuild('freestyle5', 2);
+    w.rename('freestyle5', 2, '  Close quarters build with a long name  ');
+    expect(w.current('freestyle5').name.length).toBeLessThanOrEqual(18);
+    expect(w.applyBlueprint('freestyle5', 'bando')).toBe(true);
+    expect(w.current('freestyle5').parts.guard).toBe('guard-props');
+    w.selectBuild('freestyle5', 0);
+    expect(w.build().stock).toBe(true);
+    // A new session reads it all back.
+    const again = new Workshop(store, { operationDone: () => false });
+    expect(again.level('freestyle5')).toBe(12);
+    expect(again.activeIndex('freestyle5')).toBe(0);
+    again.selectBuild('freestyle5', 2);
+    expect(again.build().parts.guard).toBe('guard-props');
+    expect(again.build().parts.arms).toBe('arms-heavy');
+  });
+
+  it('offers a blueprint only once every part in it is open', () => {
+    const { w } = fresh();
+    const bando = BLUEPRINTS.freestyle5.find((b) => b.id === 'bando')!;
+    expect(w.blueprintMissing('freestyle5', bando)).not.toBeNull();
+    expect(w.applyBlueprint('freestyle5', 'bando')).toBe(false);
+    expect(w.blueprintMissing('freestyle5', BLUEPRINTS.freestyle5[0]!)).toBeNull();
+    w.award('freestyle5', 5000);
+    expect(w.blueprintMissing('freestyle5', bando)).toBeNull();
+  });
+
+  it('survives stored data that is broken, old or tampered with', () => {
+    for (const bad of ['', 'not json', '[]', '{"v":1,"airframe":"spaceship","frames":{"freestyle5":{"xp":"lots","builds":"none","active":99}}}']) {
+      const { w } = fresh([], memory({ [WORKSHOP_KEY]: bad }));
+      expect(w.airframe).toBe('freestyle5');
+      expect(w.level('freestyle5')).toBe(1);
+      expect(w.build().stock).toBe(true);
+    }
+    // A part the catalogue no longer has, and one from another airframe, go back to stock; the rest of the build is kept.
+    const saved = { v: 1, airframe: 'freestyle5', fresh: [], frames: { freestyle5: { xp: 5000, active: 0, builds: [{ name: 'Mine', finish: 'nope', parts: { ...stockLoadout('freestyle5'), motors: 'gone', battery: 'b1s-450', props: 'p50-40-2' } }] } } };
+    const { w } = fresh([], memory({ [WORKSHOP_KEY]: JSON.stringify(saved) }));
+    const b = w.current('freestyle5');
+    expect(b.name).toBe('Mine');
+    expect(b.parts.motors).toBe('m2207-1950');
+    expect(b.parts.battery).toBe('b6s-1300');
+    expect(b.parts.props).toBe('p50-40-2');
+    expect(b.finish).toBe('cyan');
+    expect(w.builds('freestyle5')).toHaveLength(BUILD_SLOTS);
+    // An airframe saved as active but no longer earned falls back to the five-inch.
+    const locked = fresh([], memory({ [WORKSHOP_KEY]: JSON.stringify({ v: 1, airframe: 'longrange7', frames: {}, fresh: [] }) }));
+    expect(locked.w.airframe).toBe('freestyle5');
+  });
+
+  it('pays for trying, more for finishing, more for finishing well', () => {
+    expect(xpForOperation({ completed: false, stars: 0, score: 900 })).toBe(25);
+    const one = xpForOperation({ completed: true, stars: 1, score: 1000 });
+    const three = xpForOperation({ completed: true, stars: 3, score: 3000 });
+    expect(one).toBeGreaterThan(100);
+    expect(three).toBeGreaterThan(one);
+    expect(xpForOperation({ completed: true, stars: 3, score: 1e9 })).toBeLessThanOrEqual(60 + 120 + 200);
+    // The guided first flight is worth the first level, exactly once round.
+    expect(xpForOperation({ completed: true, stars: 3, score: 0 }, true)).toBeGreaterThanOrEqual(LEVEL_XP[1]!);
+    expect(xpForLesson('gold')).toBeGreaterThan(xpForLesson('silver'));
+    expect(xpForLesson('silver')).toBeGreaterThan(xpForLesson('bronze'));
+    expect(xpForLesson('none')).toBeGreaterThan(0);
+    expect(xpForFreeFlight(0)).toBe(0);
+    expect(xpForFreeFlight(40)).toBe(10);
+    expect(xpForFreeFlight(1e6)).toBe(60);
+  });
+
+  it('the campaign alone takes a pilot most of the way up the five-inch', () => {
+    // One clean two-star pass of the ten operations and the guided flight.
+    let xp = xpForOperation({ completed: true, stars: 2, score: 0 }, true);
+    for (let i = 0; i < 10; i++) xp += xpForOperation({ completed: true, stars: 2, score: 1800 });
+    const { w } = fresh();
+    w.award('freestyle5', xp);
+    expect(w.level('freestyle5')).toBeGreaterThanOrEqual(9);
+    expect(w.level('freestyle5')).toBeLessThan(12);
+  });
+});
+
+describe('what parts do in flight', () => {
+  const world = flatWorld();
+
+  /** Fly at a wall at a set speed and say whether the airframe broke. */
+  function hitsWall(parts: Record<string, string>, speed: number): boolean {
+    const w = new World({ flat: 0 });
+    w.addBox({ cx: 0, cy: 20, cz: -6, hx: 30, hy: 20, hz: 0.3, yaw: 0 });
+    const b = buildQuad('freestyle5', parts);
+    const q = new Quad(b.params, { mode: 'angle', altHold: true });
+    q.effects.wind = false;
+    q.reset(0, 10, 0);
+    q.forceArm();
+    q.vel.set(0, 0, -speed);
+    for (let i = 0; i < 2500 && !q.crashed; i++) {
+      // Hold the speed until the wall, as a pilot flying into it would.
+      if (q.pos.z > -5) q.vel.z = -speed;
+      q.step(0.001, { roll: 0, pitch: 0, yaw: 0, throttle: 0.5 }, w);
+    }
+    return q.crashed;
+  }
+
+  it('prop guards survive a knock that breaks a bare airframe', () => {
+    expect(hitsWall({}, 3.4)).toBe(true);
+    expect(hitsWall({ guard: 'guard-props' }, 3.4)).toBe(false);
+    expect(hitsWall({ guard: 'guard-props' }, 6)).toBe(true);
+    expect(hitsWall({ arms: 'arms-light' }, 2.4)).toBe(true);
+    expect(hitsWall({}, 2.4)).toBe(false);
+  });
+
+  /** Fly forward on the Easy assist, let go, and report how far it went after that and how fast it is still drifting. */
+  function letGo(posHold: boolean, wind = 0): { coast: number; speed: number; drift: number } {
+    const w = new World({ flat: 0 });
+    w.windConfig = { speed: wind, heading: 1.2, gust: 0 };
+    const b = buildQuad('freestyle5', { avionics: posHold ? 'av-gps' : 'av-baro' });
+    const q = new Quad(b.params, { mode: 'angle', altHold: true, angleLimit: 30, posHold: b.features.posHold });
+    q.reset(0, 12, 0);
+    q.forceArm();
+    for (let i = 0; i < 3000; i++) q.step(0.001, { roll: 0, pitch: 0.8, yaw: 0, throttle: 0.5 }, w);
+    const at = q.pos.clone();
+    for (let i = 0; i < 6000; i++) q.step(0.001, { roll: 0, pitch: 0, yaw: 0, throttle: 0.5 }, w);
+    const stopped = q.pos.clone();
+    for (let i = 0; i < 8000; i++) q.step(0.001, { roll: 0, pitch: 0, yaw: 0, throttle: 0.5 }, w);
+    return { coast: Math.hypot(stopped.x - at.x, stopped.z - at.z), speed: Math.hypot(q.vel.x, q.vel.z), drift: Math.hypot(q.pos.x - stopped.x, q.pos.z - stopped.z) };
+  }
+
+  it('GPS: let go of the stick on the Easy assist and it stops, and stays, even in wind', () => {
+    const without = letGo(false);
+    const withGps = letGo(true);
+    expect(withGps.coast).toBeLessThan(without.coast * 0.6);
+    expect(withGps.speed).toBeLessThan(0.15);
+    const windy = letGo(true, 5);
+    expect(windy.speed).toBeLessThan(0.3);
+    expect(windy.drift).toBeLessThan(1.5);
+    expect(letGo(false, 5).drift).toBeGreaterThan(10);
+    expect(buildQuad('freestyle5').features.posHold).toBe(false);
+  });
+
+  it('position hold does nothing while the stick is held, on the ground, or without height hold', () => {
+    const b = buildQuad('freestyle5', { avionics: 'av-gps' });
+    const fly = (posHold: boolean): number => {
+      const q = new Quad(b.params, { mode: 'angle', altHold: true, angleLimit: 30, posHold });
+      q.effects.wind = false;
+      q.reset(0, 12, 0);
+      q.forceArm();
+      for (let i = 0; i < 4000; i++) q.step(0.001, { roll: 0.2, pitch: 0.7, yaw: 0, throttle: 0.5 }, world);
+      return Math.hypot(q.pos.x, q.pos.z);
+    };
+    expect(fly(true)).toBe(fly(false));
+  });
+
+  const def: MissionDef = {
+    ...buildMissions(buildScenery(new World()))[0]!,
+    id: 'hook-test',
+    launch: { x: 0, z: 0, heading: 0 },
+    targets: [],
+    lookouts: [],
+    jammers: [],
+    stages: [{ type: 'deliver', text: 'Resupply', drops: [{ x: 30, z: 0, radius: 3, label: 'Aid post' }] }],
+  };
+
+  function hover(hook: boolean, height: number, speed = 0): number {
+    const w = new World({ flat: 0 });
+    const s = new MissionSession(def, w, { cameraTilt: 0, assist: 'easy', hook });
+    const q = new Quad(buildQuad('freestyle5').params);
+    const n = Math.round((DELIVER_REST_TIME + 0.2) / 0.001);
+    for (let i = 0; i < n; i++) {
+      q.pos.set(30, height, 0);
+      q.vel.set(speed, 0, 0);
+      q.armed = true;
+      q.onGround = false;
+      q.agl = height;
+      s.step(0.001, q, { roll: 0, pitch: 0, yaw: 0, throttle: 0.5 });
+    }
+    return s.ops.score;
+  }
+
+  it('a cargo hook delivers from a low, slow hover; without one the drone must land', () => {
+    expect(hover(false, 1.5)).toBe(0);
+    expect(hover(true, 1.5)).toBe(POINTS_DELIVERY);
+    expect(hover(true, HOOK_HEIGHT + 1)).toBe(0);
+    expect(hover(true, 1.5, 4)).toBe(0);
+  });
+
+  it('a camera marks from further away, by exactly what the part says', () => {
+    const w = new World({ flat: 0 });
+    expect(new MissionSession(def, w, { cameraTilt: 0, assist: 'easy' }).tagRange).toBe(TAG_RANGE);
+    const cam = buildQuad('freestyle5', { payload: 'pay-cam' });
+    expect(new MissionSession(def, w, { cameraTilt: 0, assist: 'easy', tagRange: cam.features.tagRange }).tagRange).toBeCloseTo(TAG_RANGE * 1.25, 6);
+  });
+
+  it('a link is a rule about range and lateness: more power reaches further, digital is later, none shrugs off a jammer', () => {
+    const stock = buildQuad('freestyle5').link;
+    expect(stock.range).toBe(320);
+    expect(stock.delayMs).toBe(15);
+    expect(stock.jamScale).toBe(1);
+    expect(stock.digital).toBe(false);
+    const strong = buildQuad('freestyle5', { video: 'vtx-a1600', aerial: 'aerial-omni' }).link;
+    expect(strong.range).toBeCloseTo(800, 6);
+    expect(strong.jamScale).toBeLessThan(1);
+    expect(strong.jamScale).toBeGreaterThanOrEqual(0.72);
+    const hd = buildQuad('freestyle5', { video: 'vtx-dhd' }).link;
+    expect(hd.digital).toBe(true);
+    expect(hd.delayMs).toBeGreaterThan(stock.delayMs);
+    const patch = buildQuad('freestyle5', { aerial: 'aerial-patch' }).link;
+    expect(patch.range).toBeGreaterThan(stock.range);
+    expect(patch.rangeBehind).toBeLessThan(stock.range);
+  });
+});

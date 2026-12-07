@@ -562,7 +562,9 @@ export function missionBriefingScreen(
   controller: ControllerStatus,
   drawMap: (canvas: HTMLCanvasElement) => void,
   view: 'fpv' | 'chase',
-  a: { fly(): void; back(): void; setup(): void; assist(v: Assist): void; view(v: 'fpv' | 'chase'): void },
+  a: { fly(): void; back(): void; setup(): void; assist(v: Assist): void; view(v: 'fpv' | 'chase'): void; workshop(): void },
+  /** The build from the workshop that will be flown; null when the operation sets its own aircraft. */
+  aircraft: { name: string; detail: string } | null = null,
 ): HTMLElement {
   const canvas = h('canvas', { class: 'opmap', 'aria-label': 'Map of the operation' });
   // Draw once it has a size.
@@ -649,6 +651,8 @@ export function missionBriefingScreen(
           h('p', { class: 'note plain' }, facts.join('. '), '.'),
           h('h3', { style: 'margin-top:6px' }, 'View'),
           viewRow,
+          aircraft ? h('h3', { style: 'margin-top:6px' }, 'Aircraft') : null,
+          aircraft ? aircraftBlock(aircraft, a.workshop) : null,
         ),
         h(
           'div',
@@ -687,6 +691,8 @@ export function missionDebriefScreen(
   a: { again(): void; next(): void; menu(): void; replay?(): void; leaderboard?(): void },
   /** One line on whether this flight was recorded, and under which name. */
   recorded = '',
+  /** What the flight earned the airframe (the workshop's panel), if anything. */
+  earned: HTMLElement | null = null,
 ): HTMLElement {
   const rank = rankFor(totalScore);
   const promoted = rank.name !== rankBefore;
@@ -724,6 +730,7 @@ export function missionDebriefScreen(
         ? h('p', { class: 'note plain' }, `Two stars at ${def.stars[0]} points, three at ${def.stars[1]}. Lose fewer drones, beat ${def.parTime} seconds, stay unseen, or fly with less assist.`)
         : null,
       promoted ? h('div', { class: 'note' }, h('b', null, 'Promoted. '), `You are now ${rank.name}.`) : rankCard(totalScore),
+      earned,
       recorded ? h('p', { class: 'label' }, recorded) : null,
       h(
         'div',
@@ -847,6 +854,8 @@ export function debriefScreen(
   next: LessonDef | null,
   nextOpen: boolean,
   a: { again(): void; next(): void; menu(): void; replay?(): void },
+  /** What the flight earned the airframe (the workshop's panel), if anything. */
+  earned: HTMLElement | null = null,
 ): HTMLElement {
   const rows = r.metrics.map((m) =>
     h(
@@ -900,6 +909,7 @@ export function debriefScreen(
         : null,
       r.tips.length > 0 ? h('h3', null, 'What to work on') : null,
       r.tips.length > 0 ? h('div', { class: 'tips' }, ...r.tips.map((t) => h('div', { class: 'tip' }, h('b', null, t.title), h('span', null, t.body)))) : null,
+      earned,
       h(
         'div',
         { class: 'actions' },
@@ -1204,7 +1214,24 @@ export function settingsScreen(settings: Settings, a: { changed(): void; close()
 
 // ------------------------------------------------------------------ free flight
 
-export function freeFlightScreen(settings: Settings, a: { changed(): void; fly(): void; back(): void }): HTMLElement {
+/** The build that will be flown, with the way to change it. */
+function aircraftBlock(aircraft: { name: string; detail: string }, workshop: () => void): HTMLElement {
+  return h(
+    'div',
+    { class: 'aircraft' },
+    h('div', null, h('b', null, aircraft.name), h('div', { class: 'label' }, aircraft.detail)),
+    btn('Workshop', workshop, { compact: true }),
+  );
+}
+
+export function freeFlightScreen(
+  settings: Settings,
+  a: { changed(): void; fly(): void; back(): void; workshop(): void },
+  /** The build from the workshop that will be flown. */
+  aircraft: { name: string; detail: string },
+  /** What the free flight just ended earned the airframe, if anything. */
+  earned: HTMLElement | null = null,
+): HTMLElement {
   const ch = a.changed;
   return h(
     'div',
@@ -1220,10 +1247,7 @@ export function freeFlightScreen(settings: Settings, a: { changed(): void; fly()
           'fieldset',
           null,
           h('legend', null, 'Quad'),
-          selectField('Airframe', '', Object.entries(QUAD_PRESETS).map(([k, q]) => [k, q.name] as [string, string]), settings.quad, (v) => {
-            settings.quad = v;
-            ch();
-          }),
+          aircraftBlock(aircraft, a.workshop),
           selectField(
             'Flight assist',
             'Easy holds its height and levels itself. Full acro is how real FPV quads are flown.',
@@ -1277,6 +1301,7 @@ export function freeFlightScreen(settings: Settings, a: { changed(): void; fly()
           }),
         ),
       ),
+      earned,
       h('div', { class: 'actions' }, btn('Fly', a.fly, { primary: true, small: 'Enter' }), btn('Back', a.back, { quiet: true, small: 'Esc' })),
     ),
   );

@@ -13,7 +13,7 @@
  */
 
 import type { Sticks } from '../sim/controller';
-import type { QuadParams } from '../sim/params';
+import { QUAD_PRESETS, type QuadParams } from '../sim/params';
 import { Quad } from '../sim/quad';
 import type { SimWorld } from '../sim/world';
 import { TICK_RATE, type Run } from './run';
@@ -24,6 +24,11 @@ const TICK = 1 / TICK_RATE;
  * @param each called after every tick with the number of ticks flown and the quad
  * @returns the quad as it was at the end of the run
  */
+/** The aircraft a run was flown on: the build stored with it, or the reference aircraft it names. Undefined if it names none this game knows. */
+export function runParams(h: Run['header']): QuadParams | undefined {
+  return h.build?.params ?? QUAD_PRESETS[h.quad];
+}
+
 export function refly(run: Run, world: SimWorld, params: QuadParams, each?: (ticks: number, quad: Quad) => void): Quad {
   const h = run.header;
   const quad = new Quad(params, h.controller);

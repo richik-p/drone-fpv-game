@@ -17,6 +17,7 @@
  * specs/telemetry-plan.md.
  */
 
+import type { QuadParams } from '../sim/params';
 import type { ControllerConfig } from '../sim/controller';
 import type { WindConfig } from '../sim/world';
 
@@ -54,8 +55,14 @@ export interface RunHeader {
   task: string | null;
   /** Flight assist in operations and free flight; null in lessons, which set their own mode. */
   assist: string | null;
-  /** Airframe: a key of QUAD_PRESETS. */
+  /**
+   * The aircraft. For a reference aircraft (flight school, and every flight
+   * recorded before the workshop existed): a key of QUAD_PRESETS. For a build
+   * from the workshop: the build's code, with the build itself in `build`.
+   */
   quad: string;
+  /** The workshop build that was flown. Absent on a reference aircraft. */
+  build?: BuildRecord;
   /** The flight controller's settings, as given to the simulation. */
   controller: Partial<ControllerConfig>;
   /** FPV camera uptilt (deg): what "ahead" looked like to the pilot. */
@@ -77,6 +84,23 @@ export interface RunHeader {
    */
   inexact: boolean;
   result: RunResult | null;
+}
+
+/**
+ * A workshop build, as flown. The flight model's numbers are stored whole, so
+ * the flight can be flown again exactly whatever the catalogue says by then.
+ */
+export interface BuildRecord {
+  airframe: string;
+  /** Slot to part id. */
+  parts: Record<string, string>;
+  finish: string;
+  /** CATALOGUE_VERSION when it was built. */
+  catalogue: number;
+  params: QuadParams;
+  /** The video link's rule: how far the picture stayed clear, and how late it was. What the pilot saw, not what the aircraft did. */
+  link: { range: number; rangeBehind: number; delayMs: number; digital: boolean; jamScale: number };
+  features: { posHold: boolean; tagRange: number; hook: boolean };
 }
 
 export type RunEvent =

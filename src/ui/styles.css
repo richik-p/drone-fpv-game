@@ -1823,3 +1823,17 @@ table.keys td:first-child {
     transition: none;
   }
 }
+
+/* The build that will be flown, on the screens before a flight. */
+.aircraft {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s3);
+  padding: var(--s2) var(--s3);
+  border: 1px solid var(--line);
+  background: rgba(255, 255, 255, 0.03);
+}
+.aircraft b {
+  font-weight: 600;
+}

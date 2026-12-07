@@ -30,9 +30,10 @@ import { GameView, type FrameState, type ViewMode } from './render/view';
 import { ALT_HOLD_DEADBAND, EASY_ANGLE_LIMIT, type FlightMode, type Sticks } from './sim/controller';
 import { addSceneryColliders, buildScenery } from './sim/map';
 import { QUAD_PRESETS, type QuadParams } from './sim/params';
-import { AIRFRAMES, buildQuad, type AirframeId, type Build, type Loadout, type SlotId } from './sim/parts';
+import { AIRFRAMES, CATALOGUE_VERSION, buildQuad, type AirframeId, type Build, type Loadout, type SlotId } from './sim/parts';
+import { bench } from './sim/bench';
 import { Workshop, xpForFreeFlight, xpForLesson, xpForOperation, type XpAward } from './game/workshop';
-import { WorkshopScreen } from './ui/workshop';
+import { WorkshopScreen, xpPanel } from './ui/workshop';
 import { Quad } from './sim/quad';
 import { EASY_RATES, type RatesProfile } from './sim/rates';
 import { FixedStepper } from './sim/stepper';
@@ -188,6 +189,11 @@ class Game {
   private build: Build | null = null;
   /** What the last flight earned its airframe, for the screen after it. */
   private lastAward: XpAward | null = null;
+  /** What kind of flight is under way, and how long it has spent in the air (s). */
+  private flightKind: RunKind | null = null;
+  private airborne = 0;
+  /** Which way the pilot's station faces: the way the drone was launched (rad, 0 = -Z). */
+  private launchHeading = 0;
   private readonly view: GameView;
   private readonly hud: Hud;
   private readonly stepper = new FixedStepper(TICK);
@@ -535,7 +541,10 @@ class Game {
             this.settings.camera = v;
             saveSettings(this.store, this.settings);
           },
+          workshop: () => this.showWorkshop(),
         },
+        // The guided first flight is flown on the reference drone, so there is nothing to choose.
+        def.tutorial ? null : this.aircraftLine(),
       ),
     );
   }
@@ -568,6 +577,7 @@ class Game {
           leaderboard: def.tutorial ? undefined : () => this.showLeaderboard('mdebrief', def.id),
         },
         this.recordedLine(),
+        this.awardPanel(),
       ),
     );
   }
@@ -602,11 +612,17 @@ class Game {
     this.endFlight();
     this.state = 'free';
     this.setScreen(
-      freeFlightScreen(this.settings, {
-        changed: () => this.applySettings(true),
-        fly: () => this.startFree(),
-        back: () => this.showMenu(),
-      }),
+      freeFlightScreen(
+        this.settings,
+        {
+          changed: () => this.applySettings(true),
+          fly: () => this.startFree(),
+          back: () => this.showMenu(),
+          workshop: () => this.showWorkshop(),
+        },
+        this.aircraftLine(),
+        this.awardPanel(),
+      ),
     );
   }
 
@@ -702,8 +718,29 @@ class Game {
         next: () => (next ? this.showBriefing(next) : this.showSchool()),
         menu: () => this.showSchool(),
         replay: this.canReplay() ? () => this.showReplay('debrief') : undefined,
-      }),
+      }, this.awardPanel()),
     );
+  }
+
+  /** What the flight just flown earned its airframe, as a panel for the screen after it. A level gained is heard. */
+  private awardPanel(): HTMLElement | null {
+    const a = this.lastAward;
+    if (!a) return null;
+    if (a.levelAfter > a.levelBefore) this.audio.ui('level');
+    else if (a.unlocked.length > 0) this.audio.ui('unlock');
+    return xpPanel(a);
+  }
+
+  /** The aircraft the next operation or free flight will be flown on, in a line, for the screens before a flight. */
+  private aircraftLine(): { name: string; detail: string } {
+    const w = this.workshop;
+    const b = w.build();
+    const s = bench(b);
+    const saved = w.current(b.airframe);
+    return {
+      name: `${AIRFRAMES[b.airframe].name} · ${b.stock ? 'stock' : saved.name}`,
+      detail: `${s.character}. ${Math.round(s.sheet.weight)} g, ${s.sheet.twr.toFixed(1)} : 1, about ${Math.round(s.sheet.hoverMin)} min in the air.`,
+    };
   }
 
   private fullscreen(): void {
@@ -1008,7 +1045,8 @@ class Game {
   // ------------------------------------------------------------------ starting and ending flights
 
   private configureFlight(o: {
-    quad: string;
+    /** A reference aircraft by its key, or a build from the workshop. */
+    quad: string | Build;
     mode: FlightMode;
     trainer: number;
     /** Height hold on top of self-levelling: the Easy assist. */
@@ -1021,9 +1059,15 @@ class Game {
     /** What is being flown, for the recording. */
     run: { kind: RunKind; task: string | null; assist: string | null };
   }): void {
-    const key = QUAD_PRESETS[o.quad] ? o.quad : 'freestyle5';
-    const params: QuadParams = QUAD_PRESETS[key]!;
+    const build = typeof o.quad === 'string' ? null : o.quad;
+    const key = build ? build.code : QUAD_PRESETS[o.quad as string] ? (o.quad as string) : 'freestyle5';
+    const params: QuadParams = build ? build.params : QUAD_PRESETS[key]!;
     this.quadKey = key;
+    this.build = build;
+    this.flightKind = o.run.kind;
+    this.airborne = 0;
+    this.lastAward = null;
+    this.launchHeading = o.spawn.heading;
     const easy = o.easy === true;
     const controller = {
       rates: easy ? EASY_RATES : o.rates,
@@ -1035,6 +1079,8 @@ class Game {
       // Manual throttle: flatten the curve around the hover point, as pilots do with Betaflight's throttle expo.
       throttleMid: hoverThrottle(params),
       throttleExpo: easy ? 0 : this.settings.throttleExpo / 100,
+      // A GPS on the build: the Easy assist also holds position.
+      posHold: easy && build !== null && build.features.posHold,
     };
     // A flight that is being replaced (restart, another task) is sent as it stands.
     this.sendRun(this.leaving());
@@ -1050,6 +1096,10 @@ class Game {
       task: o.run.task,
       assist: o.run.assist,
       quad: key,
+      // The build's own numbers go with the recording, so it re-flies exactly whatever the catalogue says later.
+      ...(build
+        ? { build: { airframe: build.airframe, parts: { ...build.parts }, finish: build.finish, catalogue: CATALOGUE_VERSION, params: JSON.parse(JSON.stringify(build.params)) as QuadParams, link: { ...build.link }, features: { ...build.features } } }
+        : {}),
       // A copy: the pilot's rates can be edited later, the recording must keep what was flown.
       controller: JSON.parse(JSON.stringify(controller)) as typeof controller,
       cameraTilt: this.settings.cameraTilt,
@@ -1060,10 +1110,12 @@ class Game {
     });
     this.easy = easy;
     this.input.climbMode = easy;
-    if (key !== this.viewQuadKey) {
-      this.viewQuadKey = key;
-      this.view.setQuad(params);
+    const viewKey = build ? `${key}|${build.finish}` : key;
+    if (viewKey !== this.viewQuadKey) {
+      this.viewQuadKey = viewKey;
+      this.view.setQuad(params, build?.look);
     }
+    this.audio.setAirframe(params, build ? build.look.blades : 3);
     this.world.windConfig = o.wind;
     this.quad.battery.infinite = !o.drain;
     this.batteryUsedAtStart = o.batteryUsed * params.battery.capacityMah;
@@ -1114,7 +1166,12 @@ class Game {
     for (const c of solid.capsules) this.world.addCapsule(c);
     // The tutorial is written for the Easy assist.
     const assist: Assist = def.tutorial ? 'easy' : this.settings.opsAssist;
-    const mission = new MissionSession(def, this.world, { cameraTilt: this.settings.cameraTilt, assist });
+    // The guided first flight is on the reference five-inch; every other operation is flown on the build from the workshop.
+    const build = def.tutorial ? null : this.workshop.build();
+    // A stronger link holds its picture a little closer to a jammer (a rule of this game; none is immune).
+    const jam = build ? build.link.jamScale : 1;
+    const flown = jam === 1 ? def : { ...def, jammers: def.jammers.map((j) => ({ ...j, radius: j.radius * jam })) };
+    const mission = new MissionSession(flown, this.world, { cameraTilt: this.settings.cameraTilt, assist, tagRange: build?.features.tagRange, hook: build?.features.hook });
     this.mission = mission;
     this.view.setLayout(mission.layout, true);
     this.view.setMission(mission);
@@ -1129,7 +1186,7 @@ class Game {
     this.coach = def.tutorial ? new TutorialCoach() : null;
     this.configureFlight({
       run: { kind: 'operation', task: def.id, assist },
-      quad: def.quad ?? 'freestyle5',
+      quad: build ?? def.quad ?? 'freestyle5',
       mode: assist === 'angle' ? 'angle' : 'acro',
       trainer: assist === 'limit' ? 55 : 0,
       easy: assist === 'easy',
@@ -1199,7 +1256,7 @@ class Game {
     const y = this.world.heightAt(start.x, start.z) + SPAWN_HEIGHT;
     this.configureFlight({
       run: { kind: 'free', task: null, assist: st.freeAssist },
-      quad: st.quad,
+      quad: this.workshop.build(),
       mode: st.freeAssist === 'angle' ? 'angle' : 'acro',
       trainer: st.freeAssist === 'limit' ? 55 : 0,
       easy: st.freeAssist === 'easy',
@@ -1215,6 +1272,12 @@ class Game {
   private endFlight(): void {
     if (!this.flightActive) return;
     this.flightActive = false;
+    // Free flight earns its airframe a little for time in the air. (Operations and lessons are settled when they end.)
+    if (this.flightKind === 'free' && this.build) {
+      const xp = xpForFreeFlight(this.airborne);
+      this.lastAward = xp > 0 ? this.workshop.award(this.build.airframe, xp) : null;
+    }
+    this.flightKind = null;
     this.session = null;
     this.clearMission();
     this.finishAt = -1;
@@ -1413,6 +1476,7 @@ class Game {
     }
     if (mission) this.missionEvents(mission);
     if (quad.armed) this.flightTime += dt;
+    if (quad.armed && !quad.crashed && !quad.onGround && !quad.supported) this.airborne += dt;
     this.fade = Math.min(1, this.fade + dt * 2.5);
 
     // ----- crashes
@@ -1439,8 +1503,13 @@ class Game {
       }
     }
     if (mission && mission.result && this.finishAt < 0) {
+      const openBefore = this.workshop.openAirframes();
       this.campaign.record(mission.result);
       const mr = mission.result;
+      // The airframe that flew it earns experience; finishing an operation can also open an airframe.
+      const award = this.workshop.award(this.build?.airframe ?? 'freestyle5', xpForOperation(mr, this.missionDef?.tutorial === true));
+      for (const u of this.workshop.airframesOpenedSince(openBefore)) if (!award.unlocked.some((x) => x.kind === 'airframe' && x.id === u.id)) award.unlocked.push(u);
+      this.lastAward = award;
       this.recorder?.finish({ completed: mr.completed, score: mr.score, stars: mr.stars, medal: null, time: mr.time, reason: mr.failReason });
       this.finishAt = this.clock + 2.4;
       if (mission.result.completed) {
@@ -1458,6 +1527,8 @@ class Game {
     if (session && session.result && this.finishAt < 0) {
       const r = session.result;
       this.progress.record(r);
+      // Lessons are flown on the reference aircraft; the matching airframe earns the experience.
+      this.lastAward = this.workshop.award(this.quadKey === 'whoop' ? 'whoop75' : 'freestyle5', xpForLesson(r.completed ? r.medal : null));
       this.recorder?.finish({ completed: r.completed, score: r.score, stars: null, medal: r.medal, time: r.duration, reason: r.failReason });
       if (r.completed && r.isPersonalBest) this.progress.saveGhost(r.lessonId, session.ghostTrack());
       this.finishAt = this.clock + (r.completed ? 1.3 : 1.9);
@@ -1597,6 +1668,30 @@ class Game {
     mission.events.length = 0;
   }
 
+  /**
+   * How much distance from the pilot's station spoils the picture, 0 to 1. A
+   * rule of the game: clear out to the link's range, then worse. An analog
+   * picture gets noisier over a long way; a digital one holds and then goes
+   * quickly. A directional aerial at the station reaches further the way the
+   * drone was launched and less far behind.
+   */
+  private rangeNoise(pos: { x: number; y: number; z: number }): number {
+    const link = this.build?.link;
+    const dx = pos.x - this.pilot.x;
+    const dz = pos.z - this.pilot.z;
+    const d = Math.hypot(dx, pos.y - this.pilot.y, dz);
+    if (!link) return Math.max(0, Math.min(1, (d - 320) / 480)) * 0.8;
+    let range = link.range;
+    if (link.rangeBehind < link.range) {
+      // Ahead of the station is the way the drone faced on the pad.
+      const flat = Math.hypot(dx, dz);
+      const ahead = flat > 1 ? (dx * -Math.sin(this.launchHeading) + dz * -Math.cos(this.launchHeading)) / flat : 1;
+      const k = Math.max(0, Math.min(1, (ahead + 0.2) / 0.7));
+      range = link.rangeBehind + (link.range - link.rangeBehind) * k * k * (3 - 2 * k);
+    }
+    return link.digital ? Math.max(0, Math.min(1, (d - range) / (0.4 * range))) * 0.9 : Math.max(0, Math.min(1, (d - range) / (1.5 * range))) * 0.8;
+  }
+
   /** Is the ground between the pilot and the quad? Checked a few times a second. */
   private terrainBlocksLink(): boolean {
     const a = this.pilot;
@@ -1730,7 +1825,9 @@ class Game {
     const fpv = this.viewMode === 'fpv';
 
     // The newest tick is up to one tick ahead of "now"; a video delay looks further back still.
-    const delayTicks = fpv ? Math.min(60, Math.max(0, this.settings.linkDelay)) : 0;
+    // (A build's video link adds its own lateness over the 15 ms of the analog link the game has always had.)
+    const link = this.build?.link ?? null;
+    const delayTicks = fpv ? Math.min(80, Math.max(0, this.settings.linkDelay) + (link ? Math.max(0, Math.round(link.delayMs - 15)) : 0)) : 0;
     this.history.sample(1 - this.stepper.alpha + delayTicks, fs.pos, fs.quat);
 
     // Video link quality: the lesson's own setting, plus range and terrain between pilot and quad.
@@ -1741,9 +1838,8 @@ class Game {
       blocked = this.terrainBlocksLink();
     }
     this.occlusion += ((blocked ? 1 : 0) - this.occlusion) * (1 - Math.exp(-dt * 5));
-    const range = Math.max(0, Math.min(1, (quad.pos.distanceTo(this.pilot) - 320) / 480));
     const base = this.lesson?.setup.linkNoise ?? 0;
-    fs.linkNoise = Math.min(1, base * (0.8 + 0.2 * Math.sin(this.clock * 1.7)) + range * 0.8 + this.occlusion * 0.45);
+    fs.linkNoise = Math.min(1, base * (0.8 + 0.2 * Math.sin(this.clock * 1.7)) + this.rangeNoise(quad.pos) + this.occlusion * 0.45);
     // Jammers eat the picture; a destroyed drone sends none at all.
     if (mission) fs.linkNoise = Math.max(fs.linkNoise, (1 - mission.ops.signal) * 0.95);
     if (this.feedLost) fs.linkNoise = 1;
@@ -1936,13 +2032,22 @@ class Game {
     return build;
   }
 
+  /** Fit parts to the active airframe's current build, as the workshop screen would (locked parts are refused). Returns the build that will be flown. */
+  debugEquip(parts: Partial<Loadout>): { code: string; mass: number; parts: Loadout; posHold: boolean; range: number } {
+    const id = this.workshop.airframe;
+    for (const [slot, part] of Object.entries(parts)) this.workshop.equip(id, slot as SlotId, part);
+    const b = this.workshop.build();
+    return { code: b.code, mass: b.params.mass, parts: b.parts, posHold: b.features.posHold, range: b.link.range };
+  }
+
+  /** What the last flight earned its airframe. */
+  get debugLastAward(): XpAward | null {
+    return this.lastAward;
+  }
+
   /** Give the active airframe experience, as a flight would. */
   debugAward(xp: number): XpAward {
     this.lastAward = this.workshop.award(this.workshop.airframe, xp);
-    this.build = this.build ?? null;
-    void xpForFreeFlight;
-    void xpForLesson;
-    void xpForOperation;
     return this.lastAward;
   }
 

@@ -15,14 +15,14 @@
  * nothing is written to disk here.
  */
 
+import { GRAVITY } from '../sim/params';
 import { missionColliders } from '../game/mission';
 import { buildMissions } from '../game/missions';
 import { TARGET_SHAPE, type MissionDef } from '../game/missionTypes';
 import { addSceneryColliders, buildScenery, type Scenery } from '../sim/map';
-import { QUAD_PRESETS } from '../sim/params';
 import { World } from '../sim/world';
 import { addLayoutColliders, lessonById, Session } from '../training';
-import { refly } from './refly';
+import { refly, runParams } from './refly';
 import { decodeRun, FLAG_ARMED, FLAG_CRASHED, FLAG_ON_GROUND, Q_QUAT, Q_RATE, Q_VEL, Q_VOLT, STATE_EVERY, TICK_RATE, type Run } from './run';
 import type { RunRow } from './upload';
 
@@ -164,7 +164,7 @@ export const REFLY_CLOSE = 0.5;
 export function checkRefly(run: Run, arena: Arena, thisBuild: string): ReflyCheck {
   const h = run.header;
   if (h.inexact) return { verdict: 'skipped', error: null, why: 'marked inexact when recorded' };
-  const params = QUAD_PRESETS[h.quad];
+  const params = runParams(h);
   if (!params) return { verdict: 'skipped', error: null, why: `unknown airframe ${h.quad}` };
   if (!arena.prepare(run)) return { verdict: 'skipped', error: null, why: `this build has no task called ${h.task}` };
   const st = run.state;
@@ -402,6 +402,14 @@ export interface IndexRow {
   assist: string;
   input: string;
   quad: string;
+  /** The airframe: a reference aircraft's key, or the airframe a workshop build stands on. */
+  airframe: string;
+  /** A workshop build's parts as "slot=part;slot=part"; empty for a reference aircraft. */
+  parts: string;
+  /** All-up mass (kg), thrust of all four motors at full throttle and nominal voltage over weight, and the video link's delay (ms), from the recording. Empty when the recording could not be read. */
+  mass_kg: number | null;
+  thrust_to_weight: number | null;
+  video_delay_ms: number | null;
   view: string;
   browser: string;
   game: string;
@@ -427,7 +435,7 @@ export interface IndexRow {
 }
 
 export const INDEX_COLUMNS: (keyof IndexRow)[] = [
-  'id', 'pilot', 'attempt', 'kind', 'task', 'assist', 'input', 'quad', 'view', 'browser', 'game', 'started_at', 'received_at', 'seconds', 'fps',
+  'id', 'pilot', 'attempt', 'kind', 'task', 'assist', 'input', 'quad', 'airframe', 'parts', 'mass_kg', 'thrust_to_weight', 'video_delay_ms', 'view', 'browser', 'game', 'started_at', 'received_at', 'seconds', 'fps',
   'ended', 'completed', 'score', 'stars', 'medal', 'task_time', 'crashes', 'rows', 'rows_dropped_strike', 'refly', 'refly_error_m', 'file', 'left_out',
 ];
 
@@ -461,6 +469,11 @@ export async function exportFlight(row: StoredRun, attempt: number, src: Source,
     assist: row.assist ?? '',
     input: row.input,
     quad: row.quad,
+    airframe: row.quad.split('-')[0]!,
+    parts: '',
+    mass_kg: null,
+    thrust_to_weight: null,
+    video_delay_ms: null,
     view: row.view,
     browser: row.browser,
     game: row.game,
@@ -492,6 +505,18 @@ export async function exportFlight(row: StoredRun, attempt: number, src: Source,
   if (run.header.id !== row.id) {
     index.left_out = 'the recording is of another flight than its row says';
     return { index, file: null };
+  }
+  // What was flown, from the recording itself.
+  const flown = runParams(run.header);
+  const build = run.header.build;
+  if (build) {
+    index.airframe = build.airframe;
+    index.parts = Object.entries(build.parts).map(([slot, part]) => `${slot}=${part}`).join(';');
+    index.video_delay_ms = build.link.delayMs;
+  }
+  if (flown) {
+    index.mass_kg = flown.mass;
+    index.thrust_to_weight = (flown.motors.length * flown.maxThrust) / (flown.mass * GRAVITY);
   }
   const def = run.header.kind === 'operation' ? arena.mission(run.header.task) : null;
   if (run.header.kind === 'operation' && !def) {
@@ -576,6 +601,10 @@ Things to know before training on it:
 \`attempt\` numbers each pilot's flights of each task in the order they were flown, over every flight in this export, abandoned and failed ones included: that is the axis of a learning curve. \`ended\` is \`completed\`, \`failed\`, \`abandoned\` (left or restarted) or \`free\` (free flight).
 
 \`refly\` is a check, not a filter: the flight was flown again from its recorded controls and compared with its recorded positions. \`exact\`: the same to within ${REFLY_EXACT * 1000} mm. \`close\`: within ${REFLY_CLOSE} m. \`diverged\`: further. \`skipped\`: not flown (recorded as inexact, or the check was switched off). Flights from browsers other than Chrome and Edge, and from other builds of the game, are expected not to be exact; their tables are what was recorded and are as good as any.
+
+## The aircraft
+
+Pilots can fly builds they put together in the game's workshop, so **the dynamics differ between flights**. \`quad\` names exactly what was flown: a reference aircraft (\`freestyle5\`, \`whoop\`) or a build's code (\`freestyle5-3fa91c\`: the same code is the same parts). \`airframe\` is the airframe underneath, \`parts\` the parts, and \`mass_kg\` and \`thrust_to_weight\` (all motors at full throttle and nominal voltage, no sag) are a first idea of how it flew. The full flight model of a build is in its recording's header. Lessons of the flight school are always flown on a reference aircraft. \`video_delay_ms\` is how late the pilot's picture was on a build (15 on the analog link every reference aircraft has): it changes what the pilot could react to, not what the aircraft did. Split or condition on the aircraft before comparing pilots.
 
 ## What is not here
 

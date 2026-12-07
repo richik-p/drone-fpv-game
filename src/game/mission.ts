@@ -70,6 +70,9 @@ export const STRIKE_CRASH_GROW = 1.2;
 
 /** Seconds at rest inside a drop circle for a delivery to count. */
 export const DELIVER_REST_TIME = 0.8;
+/** With a cargo hook: a delivery counts from a hover below this height and this speed (m, m/s). */
+export const HOOK_HEIGHT = 3;
+export const HOOK_SPEED = 1.2;
 /** "At rest" is slower than this (m/s). */
 export const REST_SPEED = 0.4;
 /** The return stage ends this close to the launch point (m). */
@@ -237,6 +240,10 @@ export interface MissionOptions {
   /** FPV camera uptilt (deg): tagging aims along the camera, not the airframe. */
   cameraTilt: number;
   assist: Assist;
+  /** Factor on the distance a target can be marked from: a better camera on the drone. 1 if left out. */
+  tagRange?: number;
+  /** The drone carries a cargo hook: supplies can be set down from a low, slow hover. */
+  hook?: boolean;
 }
 
 export class MissionSession implements MissionRuntime {
@@ -287,6 +294,9 @@ export class MissionSession implements MissionRuntime {
   private dronesLost = 0;
   private spotted = false;
   private jamTime = 0;
+  /** How far a target can be marked from with this drone's camera (m). */
+  readonly tagRange: number;
+  private readonly hook: boolean;
   private markersAt = -1;
   private pointsCheckpoints = 0;
   private pointsTags = 0;
@@ -297,6 +307,8 @@ export class MissionSession implements MissionRuntime {
     this.def = def;
     this.world = world;
     this.assist = opts.assist;
+    this.tagRange = TAG_RANGE * Math.max(0.5, opts.tagRange ?? 1);
+    this.hook = opts.hook === true;
     const tilt = opts.cameraTilt * DEG;
     this.camY = Math.sin(tilt);
     this.camZ = -Math.cos(tilt);
@@ -627,7 +639,7 @@ export class MissionSession implements MissionRuntime {
       const dz = cz - pos.z;
       const dist = Math.sqrt(dx * dx + dy * dy + dz * dz);
       let aimed = false;
-      if (dist <= TAG_RANGE && dist > 1e-3 && (ax * dx + ay * dy + az * dz) / dist >= TAG_COS) {
+      if (dist <= this.tagRange && dist > 1e-3 && (ax * dx + ay * dy + az * dz) / dist >= TAG_COS) {
         const k = this.targets.indexOf(t);
         if (this.sightAt[k] < 0 || this.clock - this.sightAt[k] >= TAG_SIGHT_INTERVAL) {
           this.sightAt[k] = this.clock;
@@ -686,8 +698,11 @@ export class MissionSession implements MissionRuntime {
     const pos = quad.pos;
     const v = quad.vel;
     const inside = Math.hypot(pos.x - d.x, pos.z - d.z) <= d.radius;
-    const still = Math.sqrt(v.x * v.x + v.y * v.y + v.z * v.z) < REST_SPEED;
-    if (quad.onGround && inside && still) this.rest += dt;
+    const speed = Math.sqrt(v.x * v.x + v.y * v.y + v.z * v.z);
+    const still = speed < REST_SPEED;
+    // With a hook the load is lowered from a hover: low, slow and over the circle is enough.
+    const hovering = this.hook && quad.armed && !quad.crashed && quad.agl < HOOK_HEIGHT && speed < HOOK_SPEED;
+    if (inside && ((quad.onGround && still) || hovering)) this.rest += dt;
     else this.rest = 0;
     if (this.rest >= DELIVER_REST_TIME) {
       this.events.push({ type: 'delivered', index: this.dropStart[this.stage] + this.stepIndex });

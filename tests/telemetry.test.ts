@@ -10,7 +10,9 @@ import { Quad } from '../src/sim/quad';
 import { DEFAULT_RATES } from '../src/sim/rates';
 import { World, type WindConfig } from '../src/sim/world';
 import { RunRecorder, type RunStart } from '../src/telemetry/recorder';
-import { refly } from '../src/telemetry/refly';
+import { refly, runParams } from '../src/telemetry/refly';
+import { AIRFRAMES, AIRFRAME_ORDER, BLUEPRINTS, CATALOGUE_VERSION, buildQuad, stockLoadout, type Build } from '../src/sim/parts';
+import { runRow } from '../src/telemetry/upload';
 import {
   blankStateSample,
   decodeRun,
@@ -245,6 +247,55 @@ describe('flying a run again from its controls', () => {
       const again = refly(run, world, params);
       expectSame(quad, again);
     }
+  });
+
+  it('reproduces a flight on any build from the workshop, from the numbers stored with the recording', () => {
+    const record = (b: Build) => ({ airframe: b.airframe, parts: { ...b.parts }, finish: b.finish, catalogue: CATALOGUE_VERSION, params: JSON.parse(JSON.stringify(b.params)) as QuadParams, link: { ...b.link }, features: { ...b.features } });
+    for (const id of AIRFRAME_ORDER) {
+      // The most changed build of each airframe: its last blueprint.
+      const bp = BLUEPRINTS[id]![BLUEPRINTS[id]!.length - 1]!;
+      const build = buildQuad(id, { ...stockLoadout(id), ...bp.parts });
+      expect(build.stock, id).toBe(false);
+      const world = new World();
+      const wind: WindConfig = { speed: 3, heading: 0.6, gust: 0.3 };
+      const s: RunStart = { ...start({ mode: 'angle', altHold: true, angleLimit: EASY_ANGLE_LIMIT, rates: DEFAULT_RATES, posHold: build.features.posHold }, wind, build.code), build: record(build) };
+      const pad = { x: 0, y: world.heightAt(0, 40) + 0.06, z: 40, heading: 0 };
+      const { run, quad } = fly(world, build.params, s, 12, (t) => ({
+        spawn: t === 0 ? pad : undefined,
+        arm: t > 0.3 && t < 0.33,
+        sticks: { throttle: t < 0.5 ? 0.5 : t < 2.5 ? 1 : 0.5, roll: t > 8 ? 0 : 0.3 * Math.sin(t), pitch: t > 3 && t < 8 ? 0.8 : 0, yaw: 0.3 * Math.sin(t * 0.5) },
+      }));
+      expect(quad.crashed, id).toBe(false);
+      expect(Math.hypot(quad.pos.x, quad.pos.z - 40), id).toBeGreaterThan(5);
+
+      // Through the file and back: the aircraft comes out of the recording, not out of the catalogue.
+      const stored = decodeRun(encodeRun(run));
+      expect(stored.header.quad).toBe(build.code);
+      expect(stored.header.build?.airframe).toBe(id);
+      const params = runParams(stored.header)!;
+      expect(params).toEqual(build.params);
+      expectSame(quad, refly(stored, world, params));
+
+      // The catalogue changing afterwards changes nothing about an old recording.
+      const af = AIRFRAMES[id];
+      const kept = af.baseMass;
+      af.baseMass += 40;
+      try {
+        expect(buildQuad(id, build.parts).params.mass).not.toBe(build.params.mass);
+        expectSame(quad, refly(stored, world, runParams(stored.header)!));
+      } finally {
+        af.baseMass = kept;
+      }
+
+      // The database row names the exact build in the column it already has.
+      const row = runRow(stored, 'p001', 'free', 100, 'stkr.gz', 'chrome');
+      expect(row.quad).toBe(build.code);
+      expect(row.quad.length).toBeLessThanOrEqual(40);
+    }
+    // A reference aircraft, and every recording made before builds existed, still names a preset.
+    expect(runParams({ ...start({}), build: undefined } as never)).toBe(FREESTYLE_5IN);
+    expect(runParams({ ...start({}, CALM, 'whoop') } as never)).toBe(TINY_WHOOP);
+    expect(runParams({ ...start({}, CALM, 'no-such') } as never)).toBeUndefined();
   });
 
   it('reproduces a crash, a fresh drone on the pad, and the flight after it', () => {
