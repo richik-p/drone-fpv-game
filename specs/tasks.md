@@ -84,7 +84,7 @@ Last updated: 2026-12-07
 
 | | ID | Task | Serves | Done when |
 | --- | --- | --- | --- | --- |
-| [~] | T-47 | Deploy to GitHub Pages from the default branch | R-26 | Workflow added and pushed. **Waiting on the owner:** Pages has to be switched on in the repository settings (source: GitHub Actions); this session is not allowed to change repository settings. Not yet seen live |
+| [x] | T-47 | Deploy to GitHub Pages from the default branch | R-26 | Done: the owner switched Pages on (source: GitHub Actions) and GitHub reports the deployment succeeded at https://richik-p.github.io/drone-fpv-game/. The page itself has not been opened from this session, whose network does not reach github.io |
 
 ## Milestone 7 — Third-person view (requested 2026-12-07)
 
@@ -119,3 +119,4 @@ Last updated: 2026-12-07
 - 2026-12-07 — `main` created at the owner's request and holds the whole game. A GitHub Pages deploy workflow was added. Action versions were taken from the tags that exist today (checkout v7, setup-node v7, configure-pages v6, upload-pages-artifact v5, deploy-pages v5), not from memory.
 - 2026-12-07 — Third-person view added at the owner's request (R-38, D-25). Adding the View choice to the briefing pushed the Launch button off a 720-pixel-high window; the buttons of every card are now pinned to the bottom of the card. First run of the Pages workflow on GitHub: install, 245 tests and the build passed; the deploy step failed because Pages is not switched on yet (T-47).
 - 2026-12-07 — Owner opened the Pages address and got "page not found": Pages was still off. The workflow now tests every push and deploys from whichever branch is the default, so the one setting is all that is needed whether or not the default branch is changed first.
+- 2026-12-07 — Pages switched on by the owner; first deployment succeeded (run 47756019618, from the default branch). Not opened from this session: github.io is outside its network.

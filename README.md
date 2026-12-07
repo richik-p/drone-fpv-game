@@ -2,6 +2,8 @@
 
 An FPV drone game that runs in a browser, with a flight school inside it.
 
+**Play it: https://richik-p.github.io/drone-fpv-game/**
+
 - **Operations:** a campaign of seven missions through a war-torn valley. Scout
   a road block, find things hidden in a ruined village, run supplies past a
   sentry post, fly a timed line through doorways and an archway, knock out
