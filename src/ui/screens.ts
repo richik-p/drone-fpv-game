@@ -166,7 +166,7 @@ export function menuScreen(m: MenuModel, a: MenuActions): HTMLElement {
 
   if (m.tab === 'ops') {
     side.append(rankCard(m.campaign.totalScore()));
-    const box = h('section', { class: 'stage' }, h('header', null, h('span', { class: 'idx' }, 'OPS'), h('h3', null, 'Brackenfield valley'), h('span', { class: 'outcome' }, 'Seven operations. Finish one to open the next.'), h('span', { class: 'count' }, `${stars.earned} / ${stars.possible}`)));
+    const box = h('section', { class: 'stage' }, h('header', null, h('span', { class: 'idx' }, 'OPS'), h('h3', null, 'Brackenfield valley'), h('span', { class: 'outcome' }, `${m.missions.filter((q) => !q.tutorial).length} operations. Finish one to open the next.`), h('span', { class: 'count' }, `${stars.earned} / ${stars.possible}`)));
     m.missions.forEach((mission, i) => {
       const p = m.campaign.get(mission.id);
       const open = m.campaign.isUnlocked(mission);
@@ -175,7 +175,7 @@ export function menuScreen(m: MenuModel, a: MenuActions): HTMLElement {
           'button',
           { class: 'lesson', type: 'button', disabled: !open, onclick: () => a.mission(mission), title: open ? '' : 'Complete the operation before this one to open it' },
           open ? starRow(p.bestStars) : h('span', { class: 'medal' }, 'Locked'),
-          h('span', null, h('span', { class: 't' }, `${i + 1}. ${mission.title}`), h('br'), h('span', { class: 's' }, mission.summary)),
+          h('span', null, h('span', { class: 't' }, mission.tutorial ? `Training: ${mission.title}` : `${m.missions.slice(0, i + 1).filter((q) => !q.tutorial).length}. ${mission.title}`), h('br'), h('span', { class: 's' }, mission.summary)),
           h('span', { class: 'go' }, !open ? 'Locked' : p.bestScore > 0 ? `Best ${p.bestScore}` : 'Briefing'),
         ),
       );
@@ -302,7 +302,7 @@ export function missionBriefingScreen(
     h(
       'div',
       { class: 'card wide' },
-      h('header', null, h('span', { class: 'label' }, `Operation ${index + 1} of 7`), h('h2', null, def.title), h('p', null, def.summary)),
+      h('header', null, h('span', { class: 'label' }, def.tutorial ? 'Training' : `Operation ${index}`), h('h2', null, def.title), h('p', null, def.summary)),
       h(
         'div',
         { class: 'grid2' },

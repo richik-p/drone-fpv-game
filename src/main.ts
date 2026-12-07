@@ -361,7 +361,8 @@ class Game {
     this.setScreen(
       missionBriefingScreen(
         def,
-        this.missions.indexOf(def),
+        // Its number among the operations: a tutorial at the head of the list is not counted.
+        this.missions.slice(0, this.missions.indexOf(def) + 1).filter((m) => !m.tutorial).length,
         this.campaign.get(def.id),
         this.settings.opsAssist,
         this.controllerStatus(),
