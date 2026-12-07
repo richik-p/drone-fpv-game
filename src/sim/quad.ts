@@ -6,7 +6,7 @@
 
 import { Quaternion, Vector3 } from 'three';
 import { Battery } from './battery';
-import { FlightController, type ControllerConfig, type Sticks } from './controller';
+import { ALT_HOLD_ARM_MAX, FlightController, type ControllerConfig, type Sticks, type VerticalState } from './controller';
 import { AIR_DENSITY, GRAVITY, type QuadParams } from './params';
 import type { ContactOut, SimWorld } from './world';
 
@@ -137,7 +137,10 @@ export class Quad {
   arm(sticks: Sticks): string | null {
     if (this.armed) return null;
     if (this.crashed) return 'Crashed — reset first';
-    if (sticks.throttle > 0.05) return 'Throttle not low';
+    if (this.fc.config.altHold) {
+      // Height hold: the stick may rest at half; it only must not be asking for a climb.
+      if (sticks.throttle > ALT_HOLD_ARM_MAX) return 'Let go of the climb control';
+    } else if (sticks.throttle > 0.05) return 'Throttle not low';
     tmpA.set(0, 1, 0).applyQuaternion(this.quat);
     if (tmpA.y < Math.cos((25 * Math.PI) / 180)) return 'Not level';
     this.armed = true;
@@ -167,7 +170,21 @@ export class Quad {
     this.gyroDeg.pitch = (GYRO[1] * 180) / Math.PI;
     this.gyroDeg.yaw = (GYRO[2] * 180) / Math.PI;
 
-    const cmds = this.fc.update(dt, sticks, GYRO, this.attitude, this.armed);
+    const ground = world.heightAt(this.pos.x, this.pos.z);
+    this.agl = this.pos.y - ground;
+    VERT.y = this.pos.y;
+    VERT.vy = this.vel.y;
+    VERT.upY = up.y;
+    VERT.onGround = this.onGround;
+    VERT.floor = ground;
+    if (this.fc.config.altHold) {
+      // Height hold also looks a little way along the flight path, so rising ground is met with a climb.
+      for (const t of LOOK_AHEAD) {
+        const ahead = world.heightAt(this.pos.x + this.vel.x * t, this.pos.z + this.vel.z * t);
+        if (ahead > VERT.floor) VERT.floor = ahead;
+      }
+    }
+    const cmds = this.fc.update(dt, sticks, GYRO, this.attitude, this.armed, VERT);
 
     // ----- air-relative velocity in the body frame
     if (this.effects.wind) world.wind(this.pos.x, this.pos.y, this.pos.z, this.time, windV);
@@ -176,9 +193,6 @@ export class Quad {
     this.airspeed = vRel.length();
     qInv.copy(q).invert();
     vBody.copy(vRel).applyQuaternion(qInv);
-
-    const ground = world.heightAt(this.pos.x, this.pos.z);
-    this.agl = this.pos.y - ground;
 
     // ----- environment factors on thrust
     const volts = this.effects.batterySag ? this.battery.voltage : p.nominalVoltage;
@@ -445,6 +459,9 @@ export class Quad {
 
 const UP = new Vector3(0, 1, 0);
 const GYRO: [number, number, number] = [0, 0, 0];
+const VERT: VerticalState = { y: 0, vy: 0, upY: 1, onGround: false, floor: 0 };
+/** How far ahead height hold looks for rising ground (s of flight). */
+const LOOK_AHEAD = [0.5, 1, 1.5];
 const up = new Vector3();
 const fwd = new Vector3();
 const right = new Vector3();

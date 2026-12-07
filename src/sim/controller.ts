@@ -52,6 +52,30 @@ export interface ControllerConfig {
    * pack drains measurably faster. See `smoothingCutoff` and design.md D-10.
    */
   rcSmoothingHz: number;
+  /**
+   * Height hold ("Easy"): the throttle stick asks for a climb or a descent and
+   * the controller works the motors. Stick at half = hold this height, above =
+   * climb, below = descend. Needs the vertical state passed to `update`, and is
+   * meant to be used with angle mode. A game aid in the spirit of the height
+   * hold on camera drones; it is not a model of any firmware's implementation.
+   */
+  altHold: boolean;
+  /** Fastest climb and descent height hold will command (m/s). */
+  climbRate: number;
+  sinkRate: number;
+}
+
+/** What height hold needs to know about the aircraft, in world terms. */
+export interface VerticalState {
+  /** Height of the airframe (m, world Y). */
+  y: number;
+  /** Vertical speed, up positive (m/s). */
+  vy: number;
+  /** Cosine of the tilt away from upright. */
+  upY: number;
+  onGround: boolean;
+  /** Height of the ground under the quad and just ahead of it (world Y), whichever is higher. */
+  floor: number;
 }
 
 export const DEFAULT_CONTROLLER_CONFIG: ControllerConfig = {
@@ -64,7 +88,22 @@ export const DEFAULT_CONTROLLER_CONFIG: ControllerConfig = {
   throttleExpo: 0,
   throttleMid: 0.5,
   rcSmoothingHz: 0,
+  altHold: false,
+  climbRate: 4,
+  sinkRate: 3,
 };
+
+/** Half-width of the "hold" band around the middle of the throttle stick in height hold. */
+export const ALT_HOLD_DEADBAND = 0.1;
+/** In height hold the quad may be armed with the stick anywhere that does not ask for a climb. */
+export const ALT_HOLD_ARM_MAX = 0.5 + ALT_HOLD_DEADBAND;
+/** Height hold keeps at least this far above the ground while the stick is let go (m). */
+export const ALT_HOLD_MIN_HEIGHT = 1.2;
+/** Fastest climb height hold will make by itself to stay clear of rising ground (m/s). */
+const ALT_HOLD_AVOID_RATE = 9;
+/** Most the quad tilts in the Easy assist (deg). */
+export const EASY_ANGLE_LIMIT = 30;
+const GRAVITY = 9.80665;
 
 const DEG = Math.PI / 180;
 
@@ -110,6 +149,15 @@ export class FlightController {
   private airmodeActive = false;
   private throttleFilt = 0;
   private inputRateHz = 150;
+  /** Height being held (world Y), or null while the pilot is climbing or descending. */
+  private holdY: number | null = null;
+  private climbI = 0;
+  /** Has left the ground since arming. Until then, a quad at rest stays at rest. */
+  private flown = false;
+  /** Motors at idle because the quad is sitting on the ground in height hold. */
+  landed = false;
+  /** Collective throttle sent to the mixer this step, 0..1 (for the OSD). */
+  throttleOut = 0;
 
   /** Smoothed rate setpoints (deg/s), exposed for OSD / analytics. */
   readonly setpoint = { roll: 0, pitch: 0, yaw: 0 };
@@ -189,6 +237,11 @@ export class FlightController {
     for (const a of this.axes) Object.assign(a, newAxis());
     this.airmodeActive = false;
     this.throttleFilt = 0;
+    this.holdY = null;
+    this.climbI = 0;
+    this.landed = false;
+    this.flown = false;
+    this.throttleOut = 0;
     this.motorOut.fill(0);
     this.setpoint.roll = this.setpoint.pitch = this.setpoint.yaw = 0;
   }
@@ -219,9 +272,66 @@ export class FlightController {
   }
 
   /**
+   * Height hold: turn the throttle stick into a climb rate, and the climb rate
+   * into a collective throttle. Two loops, as on any height-holding multirotor:
+   * height error -> wanted vertical speed -> wanted vertical acceleration,
+   * then the thrust for that acceleration at the present tilt.
+   */
+  private holdHeight(dt: number, stick: number, v: VerticalState): number {
+    const cfg = this.config;
+    const p = this.params;
+    const d = Math.max(0, Math.min(1, stick)) - 0.5;
+    let cmd = 0;
+    if (d > ALT_HOLD_DEADBAND) cmd = (d - ALT_HOLD_DEADBAND) / (0.5 - ALT_HOLD_DEADBAND);
+    else if (d < -ALT_HOLD_DEADBAND) cmd = (d + ALT_HOLD_DEADBAND) / (0.5 - ALT_HOLD_DEADBAND);
+
+    // On the ground: motors at idle until a climb is asked for. "Landed" is
+    // entered by touching down while descending (or by never having left the
+    // ground), and it latches, so the bounce of a touchdown does not turn
+    // into a hover a hand's width up.
+    if (!v.onGround) this.flown = true;
+    if (this.landed) {
+      if (cmd > 0) this.landed = false;
+    } else if (v.onGround && (cmd < 0 || !this.flown)) {
+      this.landed = true;
+    }
+    if (this.landed) {
+      this.holdY = null;
+      this.climbI = 0;
+      this.airmodeActive = false;
+      return 0;
+    }
+
+    let vyWanted: number;
+    if (cmd !== 0) {
+      this.holdY = null;
+      vyWanted = cmd > 0 ? cmd * cfg.climbRate : cmd * cfg.sinkRate;
+    } else {
+      // Stick let go: hold the height the quad will have once it has stopped,
+      // but never lower than a safe height over the ground it is flying toward.
+      if (this.holdY === null) this.holdY = v.y + v.vy * 0.25;
+      const lowest = v.floor + ALT_HOLD_MIN_HEIGHT;
+      if (this.holdY < lowest) this.holdY = lowest;
+      // Getting out of the way of rising ground may take a faster climb than the pilot's own.
+      vyWanted = Math.max(-2, Math.min(ALT_HOLD_AVOID_RATE, (this.holdY - v.y) * 1.8));
+    }
+
+    const err = vyWanted - v.vy;
+    this.climbI = Math.max(-6, Math.min(6, this.climbI + err * 5 * dt));
+    const acc = Math.max(-7, Math.min(12, err * 5.5 + this.climbI));
+    // Thrust along the body's up axis that gives that vertical acceleration at this tilt.
+    const specific = (GRAVITY + acc) / Math.max(0.5, v.upY);
+    const fraction = Math.max(0, (specific * p.mass) / (p.motors.length * p.maxThrust));
+    const command = Math.sqrt(Math.min(1, fraction));
+    const t = (command - p.idle) / (1 - p.idle);
+    return Math.max(0.02, Math.min(cfg.throttleLimit, t));
+  }
+
+  /**
    * Run one control step.
    * @param gyro body rates in pilot axes (rad/s): [roll, pitch, yaw]
    * @param att  current attitude, only used by angle / horizon modes
+   * @param vert vertical state, only used by height hold
    * @returns motor commands 0..1 (also stored in motorOut)
    */
   update(
@@ -230,6 +340,7 @@ export class FlightController {
     gyro: readonly [number, number, number],
     att: Attitude,
     armed: boolean,
+    vert?: VerticalState,
   ): Float64Array {
     const out = this.motorOut;
     if (!armed) {
@@ -273,12 +384,19 @@ export class FlightController {
       spPitch = Math.max((-lim - pitchDeg) * k, Math.min((lim - pitchDeg) * k, spPitch));
     }
 
-    const throttle = this.throttleCurve(sticks.throttle);
-    // Light throttle smoothing, equivalent to RC smoothing on the throttle channel.
     const cutoff = this.smoothingCutoff;
-    const kThr = 1 - Math.exp(-dt * 2 * Math.PI * cutoff);
-    this.throttleFilt += (throttle - this.throttleFilt) * kThr;
-    const thr = this.throttleFilt;
+    let thr: number;
+    if (cfg.altHold && vert) {
+      thr = this.holdHeight(dt, sticks.throttle, vert);
+      this.throttleFilt = thr;
+    } else {
+      const throttle = this.throttleCurve(sticks.throttle);
+      // Light throttle smoothing, equivalent to RC smoothing on the throttle channel.
+      const kThr = 1 - Math.exp(-dt * 2 * Math.PI * cutoff);
+      this.throttleFilt += (throttle - this.throttleFilt) * kThr;
+      thr = this.throttleFilt;
+    }
+    this.throttleOut = thr;
 
     // Airmode engages once the throttle has first been raised, so the quad sits
     // calmly on the pad. The threshold is Betaflight's

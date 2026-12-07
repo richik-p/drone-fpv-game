@@ -14,15 +14,15 @@ import { MotorAudio } from './audio/motors';
 import { CampaignStore, rankFor } from './game/campaign';
 import { MissionSession, missionColliders } from './game/mission';
 import { buildMissions } from './game/missions';
-import type { DroneLoss, MissionDef, OpsMarker } from './game/missionTypes';
+import type { Assist, DroneLoss, MissionDef, OpsMarker } from './game/missionTypes';
 import { loadSettings, safeStorage, saveSettings, type Settings } from './game/settings';
 import { InputManager, type InputFrame } from './input/manager';
 import { GameView, type FrameState, type ViewMode } from './render/view';
-import type { FlightMode, Sticks } from './sim/controller';
+import { ALT_HOLD_DEADBAND, EASY_ANGLE_LIMIT, type FlightMode, type Sticks } from './sim/controller';
 import { addSceneryColliders, buildScenery } from './sim/map';
 import { QUAD_PRESETS, type QuadParams } from './sim/params';
 import { Quad } from './sim/quad';
-import type { RatesProfile } from './sim/rates';
+import { EASY_RATES, type RatesProfile } from './sim/rates';
 import { FixedStepper } from './sim/stepper';
 import { World, type WindConfig } from './sim/world';
 import { addLayoutColliders, LESSONS, lessonById, nextLesson, ProgressStore, Session, SPAWN_HEIGHT } from './training';
@@ -47,6 +47,14 @@ const TICK = 0.001;
 const HISTORY = 96;
 const FREE_SPAWN = { x: 0, z: 40, heading: 0 };
 const CALM: WindConfig = { speed: 0, heading: 0, gust: 0 };
+/** Most the quad will tilt when it levels itself in the self-levelling assist (deg). Easy is gentler. */
+const ANGLE_TILT = 50;
+
+/** Throttle command at which this airframe hovers, 0..1 (thrust goes with the square of the command). */
+function hoverThrottle(p: QuadParams): number {
+  const command = Math.sqrt((p.mass * 9.80665) / (p.motors.length * p.maxThrust));
+  return Math.max(0.05, Math.min(0.9, (command - p.idle) / (1 - p.idle)));
+}
 
 type State = 'menu' | 'briefing' | 'mbrief' | 'free' | 'flying' | 'paused' | 'debrief' | 'mdebrief' | 'settings' | 'setup' | 'checklist';
 
@@ -145,6 +153,8 @@ class Game {
   private shake = 0;
   private rankBefore = '';
   private viewMode: ViewMode = 'fpv';
+  /** The current flight uses the Easy assist (height hold). */
+  private easy = false;
   private readonly pilot = new THREE.Vector3();
   private flightTime = 0;
   private fade = 1;
@@ -539,8 +549,9 @@ class Game {
     }
     this.audio.setVolume(s.volume);
     this.audio.setMuted(!s.sound);
-    if (this.flightActive && !this.lessonRates) this.quad.fc.config.rates = s.rates;
+    if (this.flightActive && !this.lessonRates && !this.easy) this.quad.fc.config.rates = s.rates;
     if (this.flightActive) this.quad.fc.config.throttleLimit = s.throttleLimit / 100;
+    if (this.flightActive && !this.easy) this.quad.fc.config.throttleExpo = s.throttleExpo / 100;
     if (save) saveSettings(this.store, s);
   }
 
@@ -550,6 +561,8 @@ class Game {
     quad: string;
     mode: FlightMode;
     trainer: number;
+    /** Height hold on top of self-levelling: the Easy assist. */
+    easy?: boolean;
     rates: RatesProfile;
     wind: WindConfig;
     batteryUsed: number;
@@ -559,12 +572,20 @@ class Game {
     const key = QUAD_PRESETS[o.quad] ? o.quad : 'freestyle5';
     const params: QuadParams = QUAD_PRESETS[key]!;
     this.quadKey = key;
+    const easy = o.easy === true;
     this.quad = new Quad(params, {
-      rates: o.rates,
-      mode: o.mode,
-      acroTrainerLimit: o.mode === 'acro' ? o.trainer : 0,
+      rates: easy ? EASY_RATES : o.rates,
+      mode: easy ? 'angle' : o.mode,
+      acroTrainerLimit: !easy && o.mode === 'acro' ? o.trainer : 0,
       throttleLimit: this.settings.throttleLimit / 100,
+      altHold: easy,
+      angleLimit: easy ? EASY_ANGLE_LIMIT : ANGLE_TILT,
+      // Manual throttle: flatten the curve around the hover point, as pilots do with Betaflight's throttle expo.
+      throttleMid: hoverThrottle(params),
+      throttleExpo: easy ? 0 : this.settings.throttleExpo / 100,
     });
+    this.easy = easy;
+    this.input.climbMode = easy;
     if (key !== this.viewQuadKey) {
       this.viewQuadKey = key;
       this.view.setQuad(params);
@@ -616,7 +637,8 @@ class Game {
     const solid = missionColliders(def, this.world);
     for (const b of solid.boxes) this.world.addBox(b);
     for (const c of solid.capsules) this.world.addCapsule(c);
-    const assist = this.settings.opsAssist;
+    // The tutorial is written for the Easy assist.
+    const assist: Assist = def.tutorial ? 'easy' : this.settings.opsAssist;
     const mission = new MissionSession(def, this.world, { cameraTilt: this.settings.cameraTilt, assist });
     this.mission = mission;
     this.view.setLayout(mission.layout, true);
@@ -631,8 +653,9 @@ class Game {
     this.shake = 0;
     this.configureFlight({
       quad: def.quad ?? 'freestyle5',
-      mode: assist === 'angle' || assist === 'easy' ? 'angle' : 'acro',
+      mode: assist === 'angle' ? 'angle' : 'acro',
       trainer: assist === 'limit' ? 55 : 0,
+      easy: assist === 'easy',
       rates: this.settings.rates,
       wind: def.wind ?? CALM,
       batteryUsed: 0,
@@ -696,8 +719,9 @@ class Game {
     const y = this.world.heightAt(start.x, start.z) + SPAWN_HEIGHT;
     this.configureFlight({
       quad: st.quad,
-      mode: st.freeAssist === 'angle' || st.freeAssist === 'easy' ? 'angle' : 'acro',
+      mode: st.freeAssist === 'angle' ? 'angle' : 'acro',
       trainer: st.freeAssist === 'limit' ? 55 : 0,
+      easy: st.freeAssist === 'easy',
       rates: st.rates,
       wind: st.freeWind > 0 ? { speed: st.freeWind, heading: 0.6, gust: st.freeWind > 2.8 ? 0.45 : 0.15 } : CALM,
       batteryUsed: 0,
@@ -717,6 +741,8 @@ class Game {
     this.view.setLayout(null, false);
     this.view.setMode('chase');
     this.world.windConfig = CALM;
+    this.easy = false;
+    this.input.climbMode = false;
   }
 
   // ------------------------------------------------------------------ frame loop
@@ -1018,6 +1044,7 @@ class Game {
       hf.statusKind = 'warn';
     } else if (!quad.armed) {
       if (inp.armSwitch === true) hf.status = 'ARM SWITCH IS ON\nSWITCH IT OFF FIRST';
+      else if (this.easy) hf.status = inp.armSwitch === false ? 'MOTORS OFF\nARM SWITCH TO START' : `MOTORS OFF\n${inp.source === 'keyboard' ? 'PRESS ENTER' : 'PRESS ARM'} TO START`;
       else hf.status = inp.armSwitch === false ? 'DISARMED\nTHROTTLE DOWN, THEN ARM SWITCH' : `DISARMED\nTHROTTLE DOWN, THEN ${inp.source === 'keyboard' ? 'ENTER' : 'ARM'}`;
       hf.statusKind = 'info';
     } else if (quad.battery.cellVoltage < 3.3) {
@@ -1130,11 +1157,14 @@ class Game {
     hf.cellVolts = quad.battery.cellVoltage;
     hf.mah = quad.battery.usedMah - this.batteryUsedAtStart;
     hf.timer = this.flightTime;
-    hf.throttle = quad.armed ? quad.fc.throttleCurve(inp.sticks.throttle) : 0;
+    hf.throttle = quad.armed ? quad.fc.throttleOut : 0;
     hf.altitude = Math.max(0, quad.agl);
     hf.speed = Math.hypot(quad.vel.x, quad.vel.z);
     const cfg = quad.fc.config;
-    hf.modeText = cfg.mode === 'acro' ? (cfg.acroTrainerLimit > 0 ? `ACRO  LIMIT ${cfg.acroTrainerLimit}` : 'ACRO') : cfg.mode.toUpperCase();
+    if (cfg.altHold) {
+      const d = inp.sticks.throttle - 0.5;
+      hf.modeText = !quad.armed ? 'EASY' : quad.fc.landed ? 'EASY  ON THE GROUND' : d > ALT_HOLD_DEADBAND ? 'EASY  CLIMB' : d < -ALT_HOLD_DEADBAND ? 'EASY  DESCEND' : 'EASY  HOLD';
+    } else hf.modeText = cfg.mode === 'acro' ? (cfg.acroTrainerLimit > 0 ? `ACRO  LIMIT ${cfg.acroTrainerLimit}` : 'ACRO') : cfg.mode.toUpperCase();
     hf.showSticks = this.settings.showSticks;
     hf.fps = this.fps;
     hf.lowFps = this.lowFpsTime > 3;
@@ -1161,10 +1191,21 @@ class Game {
       for (let i = 2; i < MAX_MARKERS; i++) this.hud.setMarker(i, false);
     }
 
-    const hintKey = `${inp.source}|${inp.armSwitch !== null}`;
+    const hintKey = `${inp.source}|${inp.armSwitch !== null}|${this.easy}`;
     if (hintKey !== this.lastHintKey) {
       this.lastHintKey = hintKey;
-      if (inp.source === 'keyboard') {
+      if (inp.source === 'keyboard' && this.easy) {
+        this.hud.setHint([
+          ['W S', 'up / down'],
+          ['A D', 'turn'],
+          ['Arrows', 'fly'],
+          ['Shift', 'faster'],
+          ['Enter', 'motors'],
+          ['R', 'reset'],
+          ['C', 'view'],
+          ['Esc', 'pause'],
+        ]);
+      } else if (inp.source === 'keyboard') {
         this.hud.setHint([
           ['W S', 'throttle'],
           ['A D', 'yaw'],

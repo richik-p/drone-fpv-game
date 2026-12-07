@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   centredAxis,
+  climbFromProfile,
   fullAxis,
   MappingWizard,
   readSwitch,
@@ -83,6 +84,27 @@ function run(w: MappingWizard, seconds: number, pose: (t: number) => number[], b
   const dt = 1 / 60;
   for (let t = 0; t < seconds; t += dt) w.update(dt, pose(t), buttons);
 }
+
+describe('climb control for height hold', () => {
+  it('reads a spring-centred stick as up, hold and down', () => {
+    const p = standardGamepadProfile('pad');
+    // Left stick Y is axis 1; up reads -1.
+    expect(climbFromProfile(p, [0, 0, 0, 0])).toBe(0);
+    expect(climbFromProfile(p, [0, -1, 0, 0])).toBeCloseTo(1, 6);
+    expect(climbFromProfile(p, [0, 1, 0, 0])).toBeCloseTo(-1, 6);
+    // Inside the deadzone it is still "hold".
+    expect(climbFromProfile(p, [0, -0.05, 0, 0])).toBe(0);
+  });
+
+  it('reads a throttle that stays put as hold at half travel', () => {
+    const p = standardGamepadProfile('radio');
+    p.throttleMode = 'full';
+    p.axes.throttle = { index: 1, lo: -1, hi: 1, center: 0 };
+    expect(climbFromProfile(p, [0, 0, 0, 0])).toBeCloseTo(0, 6);
+    expect(climbFromProfile(p, [0, 1, 0, 0])).toBeCloseTo(1, 6);
+    expect(climbFromProfile(p, [0, -1, 0, 0])).toBeCloseTo(-1, 6);
+  });
+});
 
 describe('mapping wizard', () => {
   it('works out a radio: any axis order, throttle that stays put, a switch for arming', () => {

@@ -8,6 +8,8 @@ export interface Settings {
   rates: RatesProfile;
   /** Cap on full throttle (percent), like Betaflight's throttle limit. */
   throttleLimit: number;
+  /** How much the manual throttle is flattened around the hover point (percent), like Betaflight's throttle expo. */
+  throttleExpo: number;
   /** FPV camera uptilt (deg). */
   cameraTilt: number;
   /** Horizontal field of view (deg). */
@@ -42,6 +44,7 @@ export interface Settings {
 export const DEFAULT_SETTINGS: Settings = {
   rates: DEFAULT_RATES,
   throttleLimit: 100,
+  throttleExpo: 45,
   cameraTilt: 20,
   fov: 120,
   fisheye: 0.6,
@@ -85,6 +88,7 @@ export function loadSettings(store: Pick<Storage, 'getItem'>): Settings {
     else out.rates = cloneRates(DEFAULT_SETTINGS.rates);
     if (!['low', 'medium', 'high'].includes(out.quality)) out.quality = 'medium';
     out.throttleLimit = Math.max(40, Math.min(100, out.throttleLimit));
+    out.throttleExpo = Math.max(0, Math.min(90, out.throttleExpo));
     if (!ASSIST_ORDER.includes(out.opsAssist)) out.opsAssist = 'easy';
     if (!ASSIST_ORDER.includes(out.freeAssist)) out.freeAssist = 'easy';
     // Settings saved before the Easy assist existed: start those pilots in it once; they can change it back.

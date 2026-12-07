@@ -95,6 +95,17 @@ export function sticksFromProfile(p: InputProfile, axes: ArrayLike<number>, out:
 }
 
 /**
+ * The throttle stick as a climb control, -1 (down) .. 1 (up), for height hold.
+ * A stick that springs back reads 0 at rest; one that stays put reads 0 at half travel.
+ */
+export function climbFromProfile(p: InputProfile, axes: ArrayLike<number>): number {
+  const a = p.axes.throttle;
+  const t = axes[a.index] ?? 0;
+  if (p.throttleMode === 'full') return fullAxis(t, a) * 2 - 1;
+  return centredAxis(t, a, p.deadzone);
+}
+
+/**
  * A ready-made Mode 2 profile for controllers the browser reports with the
  * "standard" layout (Xbox, PlayStation and the like): left stick throttle and
  * yaw, right stick pitch and roll. Stick up reads -1 on these.

@@ -42,6 +42,17 @@ export const BEGINNER_RATES: RatesProfile = {
   yaw: { a: 90, b: 360, expo: 0.2 },
 };
 
+/**
+ * The Easy assist. Only yaw matters (roll and pitch are angles there): a
+ * gentle, nearly linear turn rate that a first-time pilot can follow.
+ */
+export const EASY_RATES: RatesProfile = {
+  type: 'actual',
+  roll: { a: 90, b: 420, expo: 0.25 },
+  pitch: { a: 90, b: 420, expo: 0.25 },
+  yaw: { a: 130, b: 220, expo: 0 },
+};
+
 const RC_RATE_INCREMENTAL = 14.54;
 
 export function actualRate(stick: number, r: AxisRates): number {

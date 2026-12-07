@@ -4,7 +4,7 @@
  */
 
 import type { Sticks } from '../sim/controller';
-import { readSwitch, standardGamepadProfile, sticksFromProfile, type InputProfile } from './profile';
+import { climbFromProfile, readSwitch, standardGamepadProfile, sticksFromProfile, type InputProfile } from './profile';
 
 export type InputSource = 'radio' | 'gamepad' | 'keyboard';
 
@@ -46,11 +46,18 @@ export class InputManager {
   preferred = -1;
   /** Set while flying, so the flight keys do not also scroll the page. */
   capture = false;
+  /**
+   * Height hold is flying the throttle: the throttle value handed to the sim
+   * is then a climb control, 0.5 at rest, 1 = climb, 0 = descend. On the
+   * keyboard W and S spring back instead of staying where they were left.
+   */
+  climbMode = false;
 
   private profiles: Record<string, InputProfile> = {};
   private readonly keys = new Set<string>();
   private readonly pressed = new Set<string>();
   private kbThrottle = 0;
+  private kbClimb = 0;
   private readonly kb: Sticks = { roll: 0, pitch: 0, yaw: 0, throttle: 0 };
   private prevArm = false;
   private prevReset = false;
@@ -165,6 +172,7 @@ export class InputManager {
     if (pad && profile && !keyboardActive) {
       const before = f.sticks.roll + f.sticks.pitch + f.sticks.yaw + f.sticks.throttle;
       sticksFromProfile(profile, pad.axes, f.sticks);
+      if (this.climbMode) f.sticks.throttle = 0.5 + 0.5 * climbFromProfile(profile, pad.axes);
       const after = f.sticks.roll + f.sticks.pitch + f.sticks.yaw + f.sticks.throttle;
       if (Math.abs(after - before) > 0.02) this.lastPadActivity = this.clock;
       f.source = profile.throttleMode === 'full' ? 'radio' : 'gamepad';
@@ -179,7 +187,7 @@ export class InputManager {
       f.sticks.roll = this.kb.roll;
       f.sticks.pitch = this.kb.pitch;
       f.sticks.yaw = this.kb.yaw;
-      f.sticks.throttle = this.kb.throttle;
+      f.sticks.throttle = this.climbMode ? 0.5 + 0.5 * this.kbClimb : this.kb.throttle;
       f.source = 'keyboard';
     }
     if (this.takeKey('Enter')) f.armToggle = true;
@@ -195,7 +203,9 @@ export class InputManager {
   private readKeyboard(dt: number): void {
     const k = this.keys;
     const axis = (neg: string, pos: string) => (k.has(pos) ? 1 : 0) - (k.has(neg) ? 1 : 0);
-    const boost = k.has('ShiftLeft') || k.has('ShiftRight') ? 1 : 0.42;
+    const shift = k.has('ShiftLeft') || k.has('ShiftRight');
+    // With height hold the tilt limit is small, so a key can ask for more of it.
+    const boost = shift ? 1 : this.climbMode ? 0.6 : 0.42;
     const ease = (cur: number, target: number) => cur + (target - cur) * (1 - Math.exp(-dt * (target === 0 ? 14 : 9)));
     this.kb.roll = ease(this.kb.roll, axis('ArrowLeft', 'ArrowRight') * boost);
     this.kb.pitch = ease(this.kb.pitch, axis('ArrowDown', 'ArrowUp') * boost);
@@ -203,11 +213,15 @@ export class InputManager {
     this.kbThrottle = Math.max(0, Math.min(1, this.kbThrottle + axis('KeyS', 'KeyW') * dt * 0.55));
     if (k.has('KeyX')) this.kbThrottle = 0;
     this.kb.throttle = this.kbThrottle;
+    // Climb control: W up, S down, both released = hold. Shift gives the full rate.
+    const climb = axis('KeyS', 'KeyW') * (shift ? 1 : 0.7);
+    this.kbClimb += (climb - this.kbClimb) * (1 - Math.exp(-dt * 12));
   }
 
   /** Put the keyboard throttle back to zero (after a reset). */
   zeroKeyboardThrottle(): void {
     this.kbThrottle = 0;
+    this.kbClimb = 0;
   }
 }
 
