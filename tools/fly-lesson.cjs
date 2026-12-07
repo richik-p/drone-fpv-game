@@ -26,18 +26,29 @@ const fs = require('fs');
   await page.waitForTimeout(2500);
 
   // ---- menu screens
-  const open = async (label, name) => {
-    await page.click(`.nav .btn:has-text("${label}")`);
-    await page.waitForTimeout(1200);
+  const screenState = () => page.evaluate(() => window.__sticktime.debugState.state);
+  // Open a screen from the title by its button, screenshot it, and press Esc until the title is back.
+  const open = async (labels, name) => {
+    for (const label of labels) {
+      await page.click(`.screen .btn:has-text("${label}")`);
+      await page.waitForTimeout(900);
+    }
     await page.screenshot({ path: `${outDir}/${name}.png` });
-    console.log(`${stamp()} ${name}`);
-    await page.keyboard.press('Escape');
-    await page.waitForTimeout(900);
+    console.log(`${stamp()} ${name} (${await screenState()})`);
+    for (let i = 0; i < 3 && (await screenState()) !== 'menu'; i++) {
+      await page.keyboard.press('Escape');
+      await page.waitForTimeout(700);
+    }
+    if ((await screenState()) !== 'menu') console.log(`${stamp()} FAILED to return to the title from ${name}`);
   };
-  await open('Free flight', 'm1-free');
-  await open('Controller setup', 'm2-setup');
-  await open('Settings', 'm3-settings');
-  await open('Before your first real pack', 'm4-checklist');
+  await page.screenshot({ path: `${outDir}/m0-title.png` });
+  await open(['Free flight'], 'm1-free');
+  await open(['Controller'], 'm2-setup');
+  await open(['Settings'], 'm3-settings');
+  await open(['Flight school', 'Before your first real pack'], 'm4-checklist');
+  await open(['Operations'], 'm7-operations');
+  await open(['Flight school'], 'm8-school');
+  await open(['How it works'], 'm9-info');
 
   // ---- fly "first hop" with a scripted pilot
   await page.evaluate(() => {

@@ -16,7 +16,7 @@ const fs = require('fs');
   page.on('pageerror', (e) => logs.push(`[pageerror] ${e.message}`));
   await page.addInitScript(() => {
     try {
-      localStorage.setItem('sticktime.settings.v1', JSON.stringify({ quality: 'low', autoQuality: false }));
+      localStorage.setItem('sticktime.settings.v1', JSON.stringify({ quality: 'low', autoQuality: false, freeAssist: 'acro', schema: 2 }));
     } catch {}
   });
   const t0 = Date.now();

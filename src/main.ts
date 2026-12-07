@@ -34,12 +34,16 @@ import {
   checklistScreen,
   debriefScreen,
   freeFlightScreen,
-  menuScreen,
+  infoScreen,
   missionBriefingScreen,
   missionDebriefScreen,
+  missionLabel,
+  operationsScreen,
   pauseScreen,
+  schoolScreen,
   settingsScreen,
   SetupScreen,
+  titleScreen,
   type ControllerStatus,
 } from './ui/screens';
 
@@ -48,7 +52,7 @@ const HISTORY = 96;
 const FREE_SPAWN = { x: 0, z: 40, heading: 0 };
 const CALM: WindConfig = { speed: 0, heading: 0, gust: 0 };
 
-type State = 'menu' | 'briefing' | 'mbrief' | 'free' | 'flying' | 'paused' | 'debrief' | 'mdebrief' | 'settings' | 'setup' | 'checklist';
+type State = 'menu' | 'ops' | 'school' | 'info' | 'briefing' | 'mbrief' | 'free' | 'flying' | 'paused' | 'debrief' | 'mdebrief' | 'settings' | 'setup' | 'checklist';
 
 const LOSS_TEXT: Record<DroneLoss, string> = {
   crash: 'Drone lost',
@@ -137,7 +141,6 @@ class Game {
   private lessonRates = false;
   private missionDef: MissionDef | null = null;
   private mission: MissionSession | null = null;
-  private menuTab: 'ops' | 'school' = 'ops';
   /** When the current drone was lost (game clock), or -1. */
   private lostAt = -1;
   /** The video feed is dead: the drone was destroyed or jammed. */
@@ -261,7 +264,8 @@ class Game {
     this.setupScreen = null;
     if (el) {
       this.ui.append(el);
-      const first = el.querySelector<HTMLElement>('.btn.primary:not([disabled])');
+      // Enter should do the obvious thing: the row a list marks as next, or the main button.
+      const first = el.querySelector<HTMLElement>('[data-autofocus]:not([disabled])') ?? el.querySelector<HTMLElement>('.btn.primary:not([disabled])');
       first?.focus({ preventScroll: true });
     }
     this.input.clearKeys();
@@ -292,32 +296,53 @@ class Game {
     this.state = 'menu';
     const c = this.controllerStatus();
     this.menuKey = `${c.name}|${c.needsSetup}|${c.blocked}|${c.source}`;
+    const next = this.nextMission();
     this.setScreen(
-      menuScreen(
+      titleScreen(
+        { progress: this.progress, campaign: this.campaign, missions: this.missions, controller: c, nextMission: next },
         {
-          progress: this.progress,
-          campaign: this.campaign,
-          missions: this.missions,
-          controller: c,
-          nextLesson: this.nextUp() ?? this.firstUnpassed(),
-          nextMission: this.nextMission(),
-          tab: this.menuTab,
-        },
-        {
-          lesson: (l) => this.showBriefing(l),
-          mission: (m) => this.showMissionBriefing(m),
-          tab: (t) => {
-            this.menuTab = t;
-            this.showMenu();
-          },
+          play: () => (next ? this.showMissionBriefing(next) : this.showOperations()),
+          operations: () => this.showOperations(),
+          school: () => this.showSchool(),
           freeFlight: () => this.showFree(),
           setup: () => this.showSetup('menu'),
           settings: () => this.showSettings('menu'),
-          checklist: () => this.showChecklist(),
+          info: () => this.showInfo('menu'),
           fullscreen: () => this.fullscreen(),
         },
       ),
     );
+  }
+
+  /** The campaign list: every entry with its stars, best score and whether it is open. */
+  private showOperations(): void {
+    this.endFlight();
+    this.state = 'ops';
+    this.setScreen(
+      operationsScreen(
+        { campaign: this.campaign, missions: this.missions, nextMission: this.nextMission() },
+        { mission: (m) => this.showMissionBriefing(m), back: () => this.showMenu() },
+      ),
+    );
+  }
+
+  /** The flight school list: stages and lessons. */
+  private showSchool(): void {
+    this.endFlight();
+    this.state = 'school';
+    this.setScreen(
+      schoolScreen(
+        { progress: this.progress, nextLesson: this.nextUp() ?? this.firstUnpassed() },
+        { lesson: (l) => this.showBriefing(l), checklist: () => this.showChecklist(), back: () => this.showMenu() },
+      ),
+    );
+  }
+
+  /** "How it works". Opened from the title screen or from the pause screen. */
+  private showInfo(from: 'menu' | 'paused'): void {
+    this.returnTo = from;
+    this.state = 'info';
+    this.setScreen(infoScreen({ back: () => this.closeOverlay(), setup: () => this.showSetup(from) }));
   }
 
   /** The first operation that is open and not yet completed. */
@@ -331,12 +356,11 @@ class Game {
   private showMissionBriefing(def: MissionDef): void {
     this.endFlight();
     this.state = 'mbrief';
-    this.menuTab = 'ops';
     this.missionDef = def;
     this.setScreen(
       missionBriefingScreen(
         def,
-        this.missions.indexOf(def),
+        missionLabel(this.missions, def, true),
         this.campaign.get(def.id),
         this.settings.opsAssist,
         this.controllerStatus(),
@@ -344,7 +368,7 @@ class Game {
         this.settings.camera,
         {
           fly: () => this.startMission(def),
-          back: () => this.showMenu(),
+          back: () => this.showOperations(),
           setup: () => this.showSetup('menu'),
           assist: (v) => {
             this.settings.opsAssist = v;
@@ -373,8 +397,8 @@ class Game {
     this.setScreen(
       missionDebriefScreen(m.result, def, this.rankBefore, this.campaign.totalScore(), next, next !== null && this.campaign.isUnlocked(next), {
         again: () => this.startMission(def),
-        next: () => (next ? this.showMissionBriefing(next) : this.showMenu()),
-        menu: () => this.showMenu(),
+        next: () => (next ? this.showMissionBriefing(next) : this.showOperations()),
+        menu: () => this.showOperations(),
       }),
     );
   }
@@ -399,7 +423,7 @@ class Game {
     this.setScreen(
       briefingScreen(l, this.progress.get(l.id), this.controllerStatus(), {
         fly: () => this.startLesson(l),
-        back: () => this.showMenu(),
+        back: () => this.showSchool(),
         setup: () => this.showSetup('menu'),
       }),
     );
@@ -442,7 +466,7 @@ class Game {
 
   private showChecklist(): void {
     this.state = 'checklist';
-    this.setScreen(checklistScreen({ back: () => this.showMenu() }));
+    this.setScreen(checklistScreen({ back: () => this.showSchool() }));
   }
 
   private closeOverlay(): void {
@@ -454,14 +478,15 @@ class Game {
     if (!this.flightActive) return;
     this.state = 'paused';
     this.audio.silence();
-    const kind = this.missionDef && this.mission ? 'mission' : this.lesson ? 'lesson' : 'free';
-    const title = kind === 'mission' ? this.missionDef!.title : kind === 'lesson' ? this.lesson!.title : 'Free flight';
+    const kind = this.missionDef && this.mission ? (this.missionDef.tutorial ? 'training' : 'mission') : this.lesson ? 'lesson' : 'free';
+    const title = kind === 'mission' || kind === 'training' ? this.missionDef!.title : kind === 'lesson' ? this.lesson!.title : 'Free flight';
     this.setScreen(
       pauseScreen(title, kind, {
         resume: () => this.resume(),
         restart: () => this.restartFlight(),
         settings: () => this.showSettings('paused'),
         setup: () => this.showSetup('paused'),
+        info: () => this.showInfo('paused'),
         quit: () => {
           this.session?.abort('Left the lesson');
           this.mission?.abort('Called off');
@@ -503,8 +528,8 @@ class Game {
     this.setScreen(
       debriefScreen(s.result, l, next, next !== null && this.progress.isUnlocked(next), {
         again: () => this.startLesson(l),
-        next: () => (next ? this.showBriefing(next) : this.showMenu()),
-        menu: () => this.showMenu(),
+        next: () => (next ? this.showBriefing(next) : this.showSchool()),
+        menu: () => this.showSchool(),
       }),
     );
   }
@@ -752,16 +777,24 @@ class Game {
       case 'paused':
         if (esc || p) this.resume();
         break;
-      case 'briefing':
+      // Esc goes back one level: a briefing or debrief to its list, a list to the title.
       case 'mbrief':
-      case 'free':
-      case 'checklist':
-      case 'debrief':
       case 'mdebrief':
+        if (esc) this.showOperations();
+        break;
+      case 'briefing':
+      case 'debrief':
+      case 'checklist':
+        if (esc) this.showSchool();
+        break;
+      case 'ops':
+      case 'school':
+      case 'free':
         if (esc) this.showMenu();
         break;
       case 'settings':
       case 'setup':
+      case 'info':
         if (esc) this.closeOverlay();
         break;
       case 'menu':
