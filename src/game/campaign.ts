@@ -100,13 +100,19 @@ export class CampaignStore {
 
   /**
    * The first mission is always open. Any other opens once the mission before
-   * it in campaign order has been completed (one star or more). A mission that
-   * is not part of the campaign is not gated.
+   * it in campaign order has been completed (one star or more). Two things
+   * never lock: a mission already completed (so adding missions to the
+   * campaign cannot take earned progress away), and the mission after a
+   * tutorial (the tutorial is offered first, but it is never in the way).
+   * A mission that is not part of the campaign is not gated.
    */
   isUnlocked(mission: MissionDef): boolean {
     const i = this.missions.findIndex((m) => m.id === mission.id);
     if (i <= 0) return true;
-    return this.get(this.missions[i - 1].id).bestStars >= 1;
+    if (this.get(mission.id).bestStars >= 1) return true;
+    const before = this.missions[i - 1];
+    if (before.tutorial) return true;
+    return this.get(before.id).bestStars >= 1;
   }
 
   /** Sum of the best scores of the campaign's missions. */

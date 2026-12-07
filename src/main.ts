@@ -16,6 +16,7 @@ import { MissionSession, missionColliders } from './game/mission';
 import { buildMissions } from './game/missions';
 import type { Assist, DroneLoss, MissionDef, OpsMarker } from './game/missionTypes';
 import { loadSettings, safeStorage, saveSettings, type Settings } from './game/settings';
+import { TutorialCoach, type CoachState } from './game/tutorial';
 import { InputManager, type InputFrame } from './input/manager';
 import { GameView, type FrameState, type ViewMode } from './render/view';
 import { ALT_HOLD_DEADBAND, EASY_ANGLE_LIMIT, type FlightMode, type Sticks } from './sim/controller';
@@ -155,6 +156,20 @@ class Game {
   private viewMode: ViewMode = 'fpv';
   /** The current flight uses the Easy assist (height hold). */
   private easy = false;
+  /** The guided first flight: its coach, while that mission is being flown. */
+  private coach: TutorialCoach | null = null;
+  private readonly coachState: CoachState = {
+    armed: false,
+    onGround: true,
+    agl: 0,
+    holding: true,
+    checkpointsDone: 0,
+    bearing: null,
+    returning: false,
+    padDistance: 0,
+    lost: false,
+    complete: false,
+  };
   private readonly pilot = new THREE.Vector3();
   private flightTime = 0;
   private fade = 1;
@@ -651,6 +666,7 @@ class Game {
     this.lostAt = -1;
     this.feedLost = false;
     this.shake = 0;
+    this.coach = def.tutorial ? new TutorialCoach() : null;
     this.configureFlight({
       quad: def.quad ?? 'freestyle5',
       mode: assist === 'angle' ? 'angle' : 'acro',
@@ -662,11 +678,15 @@ class Game {
       drain: true,
       spawn: mission.layout.spawn,
     });
-    this.say(`Operation ${this.missions.indexOf(def) + 1}: ${def.title}`, 'info', 3.5);
+    // Operations are numbered from 1; a tutorial at the head of the list has no number.
+    const number = this.missions.filter((m, i) => !m.tutorial && i <= this.missions.indexOf(def)).length;
+    if (!def.tutorial) this.say(`Operation ${number}: ${def.title}`, 'info', 3.5);
   }
 
   /** Take the last operation's objects out of the scene and put the pilot's own sky back. */
   private clearMission(): void {
+    this.coach = null;
+    this.hud.setCoach(null);
     if (!this.mission) return;
     this.mission = null;
     this.view.setMission(null);
@@ -1059,6 +1079,44 @@ class Game {
     }
   }
 
+  /** The tutorial: tell its coach what the drone is doing and show the instruction it picks. */
+  private updateCoach(inp: InputFrame): void {
+    const coach = this.coach;
+    const mission = this.mission;
+    if (!coach || !mission) {
+      this.hud.setCoach(null);
+      return;
+    }
+    const quad = this.quad;
+    const def = mission.def;
+    const c = this.coachState;
+    const stage = def.stages[mission.hud.objectiveIndex];
+    c.armed = quad.armed;
+    c.onGround = quad.onGround;
+    c.agl = quad.agl;
+    c.holding = Math.abs((this.debugSticks ?? inp.sticks).throttle - 0.5) <= ALT_HOLD_DEADBAND;
+    c.returning = stage?.type === 'return';
+    c.complete = mission.result !== null && mission.result.completed;
+    c.lost = mission.awaitingRespawn;
+    c.padDistance = Math.hypot(quad.pos.x - def.launch.x, quad.pos.z - def.launch.z);
+    const gate = stage?.type === 'route' ? mission.layout.gates[mission.hud.activeGate] : undefined;
+    // The tutorial's markers are the first gates of the layout, so the active gate's index is how many are done.
+    c.checkpointsDone = c.returning || c.complete ? mission.layout.gates.length : Math.max(0, mission.hud.activeGate);
+    if (gate) {
+      // Angle from the nose to the marker: positive when it is to the right.
+      this.aimDir.set(0, 0, -1).applyQuaternion(quad.quat);
+      const fx = this.aimDir.x;
+      const fz = this.aimDir.z;
+      const tx = gate.cx - quad.pos.x;
+      const tz = gate.cz - quad.pos.z;
+      c.bearing = (Math.atan2(tx * -fz + tz * fx, tx * fx + tz * fz) * 180) / Math.PI;
+    } else c.bearing = null;
+    if (coach.update(this.fs.dt, c) && coach.step !== 'arm' && coach.step !== 'lost') this.audio.beep(1320, 0.07, 0.07);
+    // A failed tutorial (out of drones or time) has nothing left to teach on this run.
+    if (mission.result && !mission.result.completed) this.hud.setCoach(null);
+    else this.hud.setCoach(coach.view(inp.source, inp.armSwitch !== null));
+  }
+
   /**
    * Put HUD marker `i` on a point in the world, or pin it to the edge of the
    * view in the direction the pilot must turn. `edge` false hides it instead
@@ -1176,6 +1234,7 @@ class Game {
     hf.toast = mission ? (this.toast ?? mission.hud.message) : sm ? sm : this.toast;
     this.hud.update(hf);
     this.hud.updateOps(mission && !mission.result ? mission.ops : null);
+    this.updateCoach(inp);
 
     if (mission) {
       const list: OpsMarker[] = mission.result || mission.awaitingRespawn ? [] : mission.ops.markers;

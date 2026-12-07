@@ -7,6 +7,8 @@
 import type { Sticks } from '../sim/controller';
 import type { OpsHud, OpsMarker } from '../game/missionTypes';
 import type { SessionHud } from '../training/types';
+import './coach.css';
+import type { CoachView } from '../game/tutorial';
 import { clock, h, lapClock, TextCell } from './dom';
 
 export interface HudFrame {
@@ -91,6 +93,13 @@ export class Hud {
   private readonly meterLabel: TextCell;
   private readonly link: TextCell;
   private lastExposure = -1;
+  private readonly coach: HTMLElement;
+  private readonly coachStep: TextCell;
+  private readonly coachPips: HTMLElement;
+  private readonly coachTitle: TextCell;
+  private readonly coachBody: TextCell;
+  private readonly coachKeys: HTMLElement;
+  private coachKey = '';
 
   constructor(parent: HTMLElement) {
     const cell = (cls: string) => {
@@ -150,6 +159,15 @@ export class Hud {
     this.meter.hidden = true;
     this.link.el.hidden = true;
 
+    // The tutorial's instruction card.
+    this.coachStep = new TextCell(h('span'));
+    this.coachPips = h('span', { class: 'pips' });
+    this.coachTitle = new TextCell(h('h4'));
+    this.coachBody = new TextCell(h('p'));
+    this.coachKeys = h('div', { class: 'keys' });
+    this.coach = h('div', { class: 'coach' }, h('div', { class: 'step' }, this.coachStep.el, this.coachPips), this.coachTitle.el, this.coachBody.el, this.coachKeys);
+    this.coach.hidden = true;
+
     this.el = h(
       'div',
       { class: 'hud', 'aria-hidden': 'true' },
@@ -164,6 +182,7 @@ export class Hud {
       this.bc.el,
       this.br.el,
       this.task,
+      this.coach,
       this.toast,
       this.sticks,
       this.hint,
@@ -301,6 +320,30 @@ export class Hud {
       m.el.style.setProperty('--p', String(p));
     }
     m.label.set(label);
+  }
+
+  /** The tutorial's instruction card. Null hides it. Cheap to call every frame: it redraws only when the words change. */
+  setCoach(v: CoachView | null): void {
+    if (!v) {
+      if (this.coachKey !== '') {
+        this.coachKey = '';
+        this.coach.hidden = true;
+      }
+      return;
+    }
+    const key = `${v.id}|${v.title}|${v.body}|${v.keys.map((k) => k.join(':')).join(',')}`;
+    if (key === this.coachKey) return;
+    this.coachKey = key;
+    this.coach.hidden = false;
+    this.coachStep.set(v.id === 'done' ? 'Training' : `Training  ${v.index} / ${v.count}`);
+    this.coachPips.replaceChildren(...Array.from({ length: v.count }, (_, i) => h('i', { class: i < v.index ? 'on' : '' })));
+    this.coachTitle.set(v.title);
+    this.coachBody.set(v.body);
+    this.coachKeys.replaceChildren(...v.keys.map(([k, what]) => h('span', null, h('kbd', null, k), what)));
+    // Restart the highlight so a new instruction catches the eye.
+    this.coach.classList.remove('flash');
+    void this.coach.offsetWidth;
+    this.coach.classList.add('flash');
   }
 
   /** Campaign read-outs. Null hides them (lessons and free flight). */

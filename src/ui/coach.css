@@ -1,0 +1,120 @@
+/* The tutorial's instruction card: left of the picture, clear of the OSD corners. */
+.coach {
+  position: absolute;
+  /* Under the battery read-out: the left edge at mid-height is where a marker points when the target is to the left. */
+  left: clamp(16px, 4.8vw, 64px);
+  top: clamp(98px, 16vh, 150px);
+  width: min(340px, 34vw);
+  padding: 14px 16px 16px;
+  background: rgba(9, 14, 19, 0.82);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  border-left: 3px solid var(--signal);
+  border-radius: 6px;
+  backdrop-filter: blur(6px);
+  color: var(--ink);
+  font-family: var(--font-body);
+  text-shadow: none;
+  pointer-events: none;
+}
+
+.coach .step {
+  font-family: var(--font-data);
+  font-size: 11px;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--ink-dim);
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.coach .pips {
+  display: flex;
+  gap: 4px;
+}
+
+.coach .pips i {
+  width: 14px;
+  height: 3px;
+  border-radius: 2px;
+  background: rgba(255, 255, 255, 0.2);
+}
+
+.coach .pips i.on {
+  background: var(--signal);
+}
+
+.coach h4 {
+  margin: 8px 0 6px;
+  font-size: 22px;
+  line-height: 1.15;
+  font-weight: 700;
+}
+
+.coach p {
+  margin: 0;
+  font-size: 14.5px;
+  line-height: 1.45;
+  color: var(--ink);
+}
+
+.coach .keys {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 14px;
+  margin-top: 12px;
+  font-size: 13px;
+  color: var(--ink-dim);
+}
+
+.coach .keys:empty {
+  display: none;
+}
+
+.coach .keys span {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+}
+
+.coach kbd {
+  font-family: var(--font-data);
+  font-size: 12.5px;
+  font-weight: 600;
+  color: #170a00;
+  background: var(--signal);
+  border-radius: 4px;
+  padding: 3px 8px;
+  white-space: nowrap;
+}
+
+.coach.flash {
+  animation: coach-in 0.45s ease-out;
+}
+
+@keyframes coach-in {
+  from {
+    border-color: var(--signal);
+    box-shadow: 0 0 0 2px rgba(255, 106, 0, 0.55);
+  }
+  to {
+    box-shadow: 0 0 0 0 rgba(255, 106, 0, 0);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .coach.flash {
+    animation: none;
+  }
+}
+
+@media (max-width: 760px) {
+  .coach {
+    top: auto;
+    bottom: 132px;
+    left: 12px;
+    right: 12px;
+    width: auto;
+    transform: none;
+  }
+}
