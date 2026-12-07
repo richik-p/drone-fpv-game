@@ -1048,6 +1048,17 @@ input[type='checkbox'] {
   border-style: dashed;
 }
 
+.marker.at-left > span {
+  left: 0;
+  transform: none;
+}
+
+.marker.at-right > span {
+  left: auto;
+  right: 0;
+  transform: none;
+}
+
 /* campaign markers: one colour per kind of task */
 .marker.k-tag {
   border-color: var(--signal);

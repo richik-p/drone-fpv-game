@@ -330,7 +330,7 @@ function rubble(): THREE.Texture {
     const y = r() * 256;
     const brickish = r() < 0.4;
     const v = 70 + r() * 90;
-    g.fillStyle = brickish ? `rgb(${v + 30},${v * 0.55},${v * 0.42})` : `rgb(${v},${v},${v - 8})`;
+    g.fillStyle = brickish ? `rgb(${v * 0.9 + 14},${v * 0.62},${v * 0.52})` : `rgb(${v * 0.9},${v * 0.9},${v * 0.9 - 6})`;
     g.save();
     g.translate(x, y);
     g.rotate(r() * Math.PI);

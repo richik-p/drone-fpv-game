@@ -1,12 +1,27 @@
 # Sticktime FPV
 
-An FPV drone flight school that runs in a browser. It is built to train the
-skills a real quad needs: you fly in acro (rate) mode with Betaflight's rate
-curves, on a flight model stepped at 1 kHz, ideally with your own radio plugged
-in over USB, and you pass lessons by flying well, not by logging hours.
+An FPV drone game that runs in a browser, with a flight school inside it.
+
+- **Operations:** a campaign of seven missions through a war-torn valley. Scout
+  a road block, find things hidden in a ruined village, run supplies past a
+  sentry post, fly a timed line through doorways and an archway, knock out
+  jammers and fuel trucks, stop a convoy. Limited drones, a score, stars and
+  ranks.
+- **Flight school:** 22 lessons that teach real FPV flying in acro (rate) mode,
+  with Betaflight's rate curves on a flight model stepped at 1 kHz, ideally
+  with your own radio plugged in over USB. You pass by flying well, not by
+  logging hours.
+
+Both use the same flight model. The campaign is fiction: no real conflict is
+shown, nobody is modelled, and the things to find and hit are vehicles, stores
+and aerials.
 
 No install for players, no account, no downloads at run time: every texture,
-tree and sound is generated in the page.
+tree, building and sound is generated in the page.
+
+![A strike run on a fuel truck at the road block](docs/strike.png)
+
+![The ruined village from the air](docs/village.png)
 
 ![The meadow beside the flying field, seen through the FPV camera](docs/meadow.png)
 
@@ -75,6 +90,17 @@ quad level, and an arm switch that is already on must be switched off first.
 
 ## What is in it
 
+- **Operations:** seven missions, each with a briefing, a map drawn from the
+  game's own data, and an after-action score sheet. Tasks are flying a route,
+  marking targets by holding the camera on them, destroying targets by flying
+  into them (which uses up the drone), landing supplies in a circle, and
+  getting home. Sentry posts shoot down a drone they can see for long enough,
+  so buildings, trees and low flying matter; jammers eat the video link. You
+  choose the flight assist: self-levelling, acro with a tilt limit, or full
+  acro, with a higher score multiplier the less help you take.
+- **The valley:** open fields, forest, a lake, a road, a ruined village whose
+  buildings can be flown through, a road block, wrecked cars, trucks, buses
+  and armour, power lines to avoid, craters and smoke.
 - **Flight school:** 22 lessons in 7 stages, from the first hop to a checkride:
   hover, turns, circuits, gates, wind, battery management, a bad video link,
   rolls, flips, split-S, power loops and race laps. Each lesson says what to
@@ -86,7 +112,8 @@ quad level, and an arm switch that is already on must be switched off first.
   trainer) that stops the quad tipping over without levelling it, so there is
   nothing to unlearn. It fades out as you progress.
 - **Free flight** over the whole map with either quad (5-inch freestyle or a
-  75 mm whoop), wind and battery on or off.
+  75 mm whoop), wind and battery on or off, starting at the field, the
+  village, the road or the road block.
 - **Settings to match your quad:** rates (paste the output of `diff` from the
   Betaflight CLI to import them), throttle limit, camera tilt, field of view,
   lens curve, and an optional video-link delay.
@@ -100,17 +127,23 @@ Progress and settings are kept in the browser's local storage on your device.
 
 Checked here:
 
-- 142 automated tests (`npm test`): rate curves, step response, hover point,
+- 245 automated tests (`npm test`): rate curves, step response, hover point,
   top speed, battery endurance, prop wash, ground effect, wind, crash rules,
   frame-rate independence, stick directions, controller mapping, rates import,
-  every scoring metric, gate logic, trick detection, progress and a scripted
-  pilot that flies all 22 lessons.
-- Browser runs in headless Chromium with software rendering: the whole flow
-  (menu, briefing, flight, debrief, saved progress), controller setup and a
-  flight with a simulated radio, and keyboard flight. See `tools/`.
+  every scoring metric, gate logic, trick detection, progress, a scripted
+  pilot that flies all 22 lessons, the mission engine, and the campaign
+  against the real map (every target and marker stands clear, every target
+  can be seen or reached, a quad fits through every tunnel).
+- Browser runs in headless Chromium with software rendering: the whole lesson
+  flow, controller setup and a flight with a simulated radio, keyboard flight,
+  and the campaign (operation 1 completed by placing the quad at each task; a
+  strike and a sentry shoot-down in operation 5). See `tools/`.
 
 Not checked:
 
+- **Nobody has played the campaign by hand.** Par times, star thresholds and
+  the strength of sentries and jammers are first guesses. Operations 2 to 7
+  have not been completed end to end, though tests show each task is possible.
 - **No real radio or gamepad has been plugged in.** The mapping logic is
   tested against simulated devices only.
 - **Frame rate on real graphics hardware has not been measured.** The default
@@ -133,7 +166,8 @@ Not checked:
 | `specs/tasks.md` | Task list with status and a log |
 | `reports/` | Research report on FPV training simulator design |
 | `research_notes/` | The notes behind the report, with what could be verified |
-| `src/sim/` | Flight model: rates, controller, motors, aerodynamics, battery, contacts |
+| `src/sim/` | Flight model: rates, controller, motors, aerodynamics, battery, contacts; the map and its war-zone generator |
+| `src/game/` | Campaign: mission engine, the seven operations, ranks, settings |
 | `src/training/` | Lessons, session logic, metrics, tricks, ghosts, progress |
 | `src/input/` | Gamepad API, mapping wizard, keyboard |
 | `src/render/` | three.js scene: terrain, trees, grass, sky, FPV lens |
@@ -160,6 +194,10 @@ node tools/radio-test.cjs shots
 
 ```bash
 node tools/keyboard-test.cjs shots
+```
+
+```bash
+node tools/campaign-test.cjs shots
 ```
 
 Each writes screenshots to the folder you name and prints what it saw. Set

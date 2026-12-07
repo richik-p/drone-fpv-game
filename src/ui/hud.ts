@@ -263,10 +263,13 @@ export class Hud {
     }
     if (!show) return;
     m.el.style.transform = `translate(${x.toFixed(1)}px, ${y.toFixed(1)}px)`;
-    if (kind !== m.kind || onScreen === m.off) {
-      m.kind = kind;
+    // Near a side of the view the label hangs inward, so it is not cut off.
+    const side = x < 90 ? ' at-left' : x > window.innerWidth - 90 ? ' at-right' : '';
+    const key = `${kind}${onScreen ? '' : ' off'}${side}`;
+    if (key !== m.kind) {
+      m.kind = key;
       m.off = !onScreen;
-      m.el.className = `marker k-${kind}${m.off ? ' off' : ''}`;
+      m.el.className = `marker k-${key}`;
     }
     const p = Math.round(progress * 50) / 50;
     if (p !== m.progress) {

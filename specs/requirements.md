@@ -2,9 +2,16 @@
 
 ## Purpose
 
-Sticktime is an FPV drone simulator whose job is to make people better at
-flying **real** FPV quadcopters. It is a trainer first and a game second: every
-feature is judged by whether practice in it transfers to a real quad.
+Sticktime is an FPV drone game with a flight school inside it. It has two
+sides that share one flight model:
+
+- **Flight school:** a trainer whose job is to make people better at flying
+  **real** FPV quadcopters. Here every feature is judged by whether practice
+  in it transfers to a real quad.
+- **Operations:** a campaign of missions flown through a fictional war-torn
+  valley. Here the job is to be a good game: clear goals, threats to avoid,
+  a score to beat. It was added at the owner's request ("make it like a war
+  game", "more like a game") on 2026-12-07.
 
 ## Who it is for
 
@@ -18,7 +25,8 @@ feature is judged by whether practice in it transfers to a real quad.
 ## Product principles
 
 1. **Transfer over spectacle.** Where realism and fun conflict, realism wins in
-   training modes.
+   training modes. The campaign may bend it (lives, score, markers), but it
+   never changes how the quad flies.
 2. **The pilot's real setup.** Rates, expo, camera tilt, FOV and radio mapping
    use the same numbers as Betaflight and EdgeTX.
 3. **Measure, then coach.** Every drill produces objective numbers and one or
@@ -81,6 +89,32 @@ Each requirement lists its acceptance check. IDs are stable.
 | R-26 | Runs in current Chrome, Edge, Firefox and Safari with no install and no account | `npm run build` output is a static site |
 | R-27 | No external asset downloads at runtime; all art is procedural or bundled | Works offline after first load |
 | R-28 | Physics, rates and scoring are covered by automated tests | `npm test` passes in CI-style headless run |
+
+### Campaign and setting
+
+| ID | Requirement | Accepted when |
+| --- | --- | --- |
+| R-29 | A war-torn setting on the existing map: road, ruined village, wrecked cars and trucks, a road block, power lines, craters, smoke; open ground and forest remain | Screenshot review; the map test counts its parts |
+| R-30 | Ruins are built to be flown through: doorways, windows, an archway, a warehouse lane | A test flies a straight line through each tunnel with a quad-sized body |
+| R-31 | A campaign of operations with a briefing and map, objectives, a result screen, and the next operation unlocking on completion | Seven operations; a browser run completes the first and sees the second unlock |
+| R-32 | Mission tasks: fly a route, mark targets by holding the camera on them, destroy targets by flying into them, deliver by landing in a circle, return to base | Each has unit tests on the mission engine |
+| R-33 | Threats that reward low, covered flying: sentry posts that need line of sight, and jammers that degrade the video link | Tests show a wall or terrain hiding the drone, and a jammer taking the link |
+| R-34 | A limited number of drones per operation; a lost one is replaced at the launch point | Tested; seen in the browser run |
+| R-35 | Score, one to three stars, a rank that rises with total score, and a choice of flight assist with a score multiplier | Tested; shown on the after-action screen |
+| R-36 | Explosions, fire, smoke, sound and loss of picture when a drone is destroyed | Seen in the browser run |
+| R-37 | Everything a mission places stands on clear, dry ground and can be reached | A test checks every target, marker, drop, post and mast of every operation against the map's colliders |
+
+### Content limits
+
+These are requirements too, and they apply to every later change.
+
+- The setting is fictional. No real country, force, place or event is named or shown.
+- Nobody is modelled: there are no people in the world, as targets or otherwise.
+  Targets are vehicles, stores and aerials; sentry posts are automatic.
+- The game does not teach weapon employment. It contains no real munition data,
+  no real attack profiles and no real electronic-warfare parameters. Jammers and
+  sentries are game rules, not models of real systems.
+- The claims about real-world skill transfer apply to the flight school only.
 
 ## Out of scope for the first release
 

@@ -2,7 +2,7 @@
 
 Status: `[x]` done and verified · `[~]` in progress · `[ ]` not started · `[-]` dropped
 
-Last updated: 2026-12-06
+Last updated: 2026-12-07
 
 ## Milestone 0 — Research and specification
 
@@ -64,6 +64,22 @@ Last updated: 2026-12-06
 | [x] | T-34 | README: how to run, controls, how to connect a radio | R-26 | `README.md` |
 | [~] | T-35 | Production build and publish a playable link | R-26 | `npm run build` and `npm run build:single` work and the single file starts from disk. Published as a private page; the 3D view could not be checked inside that page's viewer from here |
 
+## Milestone 5 — War setting and campaign (requested 2026-12-07)
+
+| | ID | Task | Serves | Done when |
+| --- | --- | --- | --- | --- |
+| [x] | T-36 | War-zone map: roads, ruined village, road block, supply dump, wrecks, power line, craters | R-29 | Map tests pass; screenshot review |
+| [x] | T-37 | Fly-through ruins with named openings | R-30 | Tunnel test passes for both archways, the warehouse and the garage |
+| [x] | T-38 | Ground marks (roads, yards, burns) shared by terrain and grass; village ground levelled; roads banked above water | R-29 | Screenshot review; test that roads and buildings are dry |
+| [x] | T-39 | Vehicles, poles, wires as props; smoke, fire, explosions | R-29, R-36 | Screenshot review |
+| [x] | T-40 | Mission engine: route, mark, strike, deliver, return, jammers, sentries, drones, scoring | R-32 to R-35 | 51 engine tests pass |
+| [x] | T-41 | Seven operations placed on the map | R-31, R-37 | Data tests pass for every operation |
+| [x] | T-42 | Campaign store: best scores, unlocking, ranks | R-31, R-35 | Tests pass; progress read back in a browser run |
+| [x] | T-43 | Game integration: mission start, events, respawn, results | R-31, R-34, R-36 | Browser run completes operation 1; a strike and a sentry shoot-down seen in operation 5 |
+| [x] | T-44 | Menus: operations list with rank and stars, briefing with map and flight assist, after-action screen | R-31, R-35 | Screens screenshotted |
+| [x] | T-45 | Campaign HUD: score, drones, time, sentry meter, link strength, typed markers | R-33, R-34 | Seen in screenshots |
+| [~] | T-46 | Play-testing and balance | all | **Not done.** No operation has been flown by hand. A test shows every target can be seen or reached and every marker is clear, and operation 1 was completed in the browser by placing the quad at each task; operations 2 to 7 have not been completed end to end. Par times, star thresholds, sentry and jammer strengths are first guesses |
+
 ## Log
 
 - 2026-12-06 — Specs written. Scaffold, rate curves, presets, battery model in place. Controller written, awaiting step-response tests. Research running.
@@ -83,3 +99,7 @@ Last updated: 2026-12-06
 - 2026-12-06 — Browser checks added in `tools/`. Driving the controller wizard with a simulated radio found a real fault: a stick sweep that missed one corner left that side calibrated short. Fixed (D-17) and covered by a test.
 - 2026-12-06 — Requirements re-read against the build. Added the throttle limit that R-12 asked for; widened camera tilt to 0–60 degrees and field of view to 90–170 degrees as R-21 says; wrote the per-metric tests R-15 asks for. Still open against the requirements: R-24 (frame rate on real hardware), R-23 (audio not heard).
 - 2026-12-06 — 142 tests pass. Production build is 790 kB of script (218 kB compressed).
+- 2026-12-07 — Owner asked for a war game through open landscape, forests, broken buildings, cars and trucks, and for it to be more like a game. Requirements extended (R-29 to R-37 and a "Content limits" section); decisions D-19 to D-24 record how and where the line was drawn.
+- 2026-12-07 — War-zone map and mission engine built. The mission engine and its tests were written by a second worker to a written contract (`game/missionTypes.ts`) while the map was built; its departures from the brief are listed in its tests and were accepted (finer line-of-sight sampling, lost drones disarmed by the engine).
+- 2026-12-07 — First screenshots showed part of the village under water, because the terrain dips there. Fixed in the terrain function (level ground under the village, roads banked above the water line) and covered by a test.
+- 2026-12-07 — Campaign wired into the game and checked in the browser. 244 tests pass. Not play-tested by hand (T-46).

@@ -205,7 +205,7 @@ export class PostChain {
     this.composer = new EffectComposer(renderer, this.target);
     this.renderPass = new RenderPass(scene, camera);
     this.composer.addPass(this.renderPass);
-    this.bloom = new UnrealBloomPass(new THREE.Vector2(256, 256), 0.11, 0.55, 3.2);
+    this.bloom = new UnrealBloomPass(new THREE.Vector2(256, 256), 0.085, 0.5, 3.2);
     this.bloom.enabled = opts.bloom;
     this.composer.addPass(this.bloom);
     this.lens = new ShaderPass(LensShader);

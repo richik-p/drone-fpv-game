@@ -44,6 +44,15 @@ tests fly whole missions headlessly.
 | `src/training/lessons.ts`, `coaching.ts` | Curriculum data: goals, layouts, thresholds, tips | types |
 | `src/training/session.ts`, `tricks.ts` | Runs one lesson: state machine, gate logic, trick detection, scoring | lessons, metrics |
 | `src/training/progress.ts` | Unlocks, medals and personal bests behind a key-value store | types |
+| `src/sim/warzone.ts` | The war-torn part of the map: roads, ruins with named openings, wrecks, power lines, smoke sources, mission spots | world types |
+| `src/game/missionTypes.ts` | Contract for the campaign: mission data, runtime state, events | world and training types |
+| `src/game/mission.ts` | Runs one operation: routes, marking, strikes, deliveries, jammers, sentries, drones, scoring | sim, missionTypes |
+| `src/game/missions.ts` | The seven operations, placed on the map by name | map, missionTypes |
+| `src/game/campaign.ts` | Best scores, unlocking and ranks behind a key-value store | missionTypes |
+| `src/render/props.ts` | Vehicles, poles, wires, mission targets and towers from boxes and cylinders | warzone, missionTypes |
+| `src/render/effects.ts` | Smoke columns, fire and explosions (CPU particles) | warzone |
+| `src/render/ops.ts` | A mission's objects in the scene | props, missionTypes |
+| `src/ui/missionMap.ts` | The map on a mission briefing, drawn from the game's own data | map, missionTypes |
 | `src/sim/ratesImport.ts` | Reads rates out of Betaflight CLI `diff` / `dump` text | rates |
 | `src/input/profile.ts` | Axis maps, throttle modes, the "move this stick" mapping wizard (pure, unit-tested) | nothing |
 | `src/input/manager.ts` | Gamepad API polling, saved profiles, keyboard sticks | DOM, profile |
@@ -254,6 +263,12 @@ response in under 80 ms, and the flight times in R-7.
 | D-16 | Frame rate comes before detail: default quality is medium, each level caps rendered pixels, and quality steps down by itself when the frame rate stays under 50 fps, unless the pilot picked a level | A trainer at a low frame rate teaches the wrong timing (see "Stick input, frame rate and smoothing"). Without a cap, a high-DPI laptop would render several times the pixels it needs. Frame rate on real hardware has not been measured here, so the game has to protect itself | Fixed high quality; automatic stepping up as well (risks hunting) |
 | D-17 | The mapping wizard works out stick travel after all sticks are identified, and uses the longer side for both when one side is clearly shorter | Found by driving the wizard with a simulated radio: a sweep that missed one corner left roll at half travel on that side. Sprung sticks are close to symmetric, so the longer excursion is the better estimate of both | Asking the pilot to repeat the sweep (more steps, same failure if they miss again) |
 | D-18 | Ship as a static site and as one self-contained HTML file | The single file opens from disk with a double-click and can be published as one document; nothing is fetched at run time (D-7) | Requiring a server |
+| D-19 | The campaign is fiction with fixed content limits: no real conflict, nobody modelled, targets are equipment, no real weapons data or tactics | The owner asked for a war game. A game about a drone in a ruined valley is ordinary game material; a tool that teaches real attack technique is not something this project should be. The limits are written into requirements.md so later changes are held to them | Refusing the theme outright (not what was asked, and not necessary); modelling real systems (crosses the line) |
+| D-20 | Missions run on their own engine (`game/mission.ts`), not on the lesson session, but hand the HUD and course renderer the same data shapes | Lessons score how well you fly; missions score what you got done, with lives and threats. One state machine doing both would be all special cases. Sharing `SessionHud` and `ResolvedLayout` means the HUD task panel, markers, pads and checkpoint rings are reused as they are | Extending the lesson objectives with mission types |
+| D-21 | Flight assist is the pilot's choice per operation and multiplies the score: self-levelling x1, acro with a tilt limit x1.25, full acro x1.5 | "More like a game" has to include people who cannot yet fly acro, or the campaign is closed to most players. The multiplier keeps the pull toward flying properly, and the flight school is one click away | Acro only (unplayable on a keyboard); a single mode with no incentive |
+| D-22 | Roads, yards, burns and craters are painted into one map-sized mask texture that the ground-cover function reads | The ground and the grass already share that function (D-15), so one extra lookup keeps blades off the tarmac and darkens the ground under a wreck with no new geometry. Edges are drawn soft and thresholded in the shader, which gives a line finer than a texel | Road meshes laid on the terrain (z-fighting, and grass would grow through them) |
+| D-23 | Buildings are assembled from wall pieces around real openings, and the openings are recorded by name | A quad can fly through a window only if the collider has the same hole as the picture. Naming the openings lets a mission put a marker "in the archway" and lets a test fly the tunnel | Solid boxes with painted windows |
+| D-24 | Sentries need line of sight through the same colliders the quad hits; exposure builds while seen and drains when hidden | It makes terrain, buildings and trees matter, which is the reason to have them, and it rewards low covered flying, which is a real FPV skill. It is a game rule: no real sensor or weapon is modelled | A radar ceiling (ignores cover); instant detection (no room to recover) |
 
 ## Open questions
 

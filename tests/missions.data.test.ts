@@ -5,7 +5,7 @@
  */
 import { describe, expect, it } from 'vitest';
 import { CampaignStore } from '../src/game/campaign';
-import { MissionSession, missionColliders } from '../src/game/mission';
+import { MissionSession, missionColliders, sightClear, TAG_RANGE } from '../src/game/mission';
 import { buildMissions } from '../src/game/missions';
 import { TARGET_SHAPE } from '../src/game/missionTypes';
 import { addSceneryColliders, buildScenery } from '../src/sim/map';
@@ -222,6 +222,45 @@ describe('the campaign fits the map', () => {
       });
     });
   }
+
+  it('can be done: every target to mark can be seen from somewhere, and every target to destroy can be reached', () => {
+    for (const m of missions) {
+      for (const s of m.stages) {
+        if (s.type !== 'tag' && s.type !== 'strike') continue;
+        for (const id of s.targets) {
+          const t = m.targets.find((q) => q.id === id)!;
+          if (t.path) continue; // on the open road
+          const shape = TARGET_SHAPE[t.kind];
+          const g = world.heightAt(t.x, t.z);
+          const cy = g + shape.hy;
+          // The engine stops its sight line this far short, so the target's own body does not block it.
+          const short = Math.max(3, Math.hypot(shape.hx, shape.hz) + 0.4);
+          let views = 0;
+          let approaches = 0;
+          for (const dist of [12, 20, 32, 48, 62]) {
+            if (dist > TAG_RANGE) continue;
+            for (let k = 0; k < 16; k++) {
+              const a = (k / 16) * Math.PI * 2;
+              for (const up of [1.5, 4, 9, 16]) {
+                const x = t.x + Math.cos(a) * dist;
+                const z = t.z + Math.sin(a) * dist;
+                const y = Math.max(world.heightAt(x, z) + up, cy);
+                if (blocked(x, y, z, 0.4)) continue;
+                if (sightClear(world, x, y, z, t.x, cy, t.z, 0.5, short)) views++;
+                // A quad-sized body flying the same line, stopping at the target's surface.
+                const reach = Math.hypot(shape.hx, shape.hz) + 0.5;
+                const l = Math.hypot(t.x - x, cy - y, t.z - z);
+                const f = Math.max(0, (l - reach) / l);
+                if (firstHit([x, y, z], [x + (t.x - x) * f, y + (cy - y) * f, z + (t.z - z) * f], 0.3) === null) approaches++;
+              }
+            }
+          }
+          if (s.type === 'tag') expect(views, `${m.id}: places to see ${id} from`).toBeGreaterThan(3);
+          else expect(approaches, `${m.id}: ways in to ${id}`).toBeGreaterThan(3);
+        }
+      }
+    }
+  });
 
   it('unlocks in order', () => {
     const map = new Map<string, string>();
