@@ -7,6 +7,7 @@
 
 import * as THREE from 'three';
 import type { QuadParams } from '../sim/params';
+import type { QuadLook, SlotId } from '../sim/parts';
 import { discTexture } from './textures';
 
 function carbonTexture(): THREE.CanvasTexture {
@@ -58,10 +59,31 @@ function bladeGeometry(radius: number): THREE.BufferGeometry {
 }
 
 export interface QuadModelOptions {
-  /** Colour of the props and accents. */
+  /** The build's parts, for a model that shows them. Left out: the plain airframe, as before. */
+  look?: QuadLook;
+  /** Colour of the props and accents. Left out: the look's, or the default. */
   accent?: number;
   /** Render as a translucent ghost. */
   ghost?: boolean;
+}
+
+/**
+ * CONTRACT (stub): where a slot's part sits on the model, in the body frame
+ * (m), for the workshop's callouts and its camera. To be made true to the
+ * model that is drawn.
+ */
+export function slotAnchor(params: QuadParams, _look: QuadLook | undefined, slot: SlotId): { x: number; y: number; z: number } {
+  const m = params.motors[1]!;
+  switch (slot) {
+    case 'motors':
+      return { x: m.x, y: 0, z: m.z };
+    case 'props':
+      return { x: -m.x, y: 0.02, z: m.z };
+    case 'battery':
+      return { x: 0, y: 0.04, z: 0 };
+    default:
+      return { x: 0, y: 0, z: 0 };
+  }
 }
 
 export class QuadModel {
@@ -89,7 +111,7 @@ export class QuadModel {
 
   constructor(params: QuadParams, opts: QuadModelOptions = {}) {
     this.maxOmega = params.maxOmega;
-    const accent = opts.accent ?? 0x19c8ff;
+    const accent = opts.accent ?? opts.look?.accent ?? 0x19c8ff;
     const ghost = opts.ghost ?? false;
     const std = (o: THREE.MeshStandardMaterialParameters) => {
       const m = new THREE.MeshStandardMaterial(o);

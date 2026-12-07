@@ -18,6 +18,7 @@ import { OpsView } from './ops';
 import { lensModel, PostChain, projectThroughLens, type LensModel } from './post';
 import { Props } from './props';
 import { QuadModel } from './quadModel';
+import type { QuadLook, SlotId } from '../sim/parts';
 import { Structures, Windsock } from './scenery';
 import { Terrain } from './terrain';
 import { Trees } from './vegetation';
@@ -76,6 +77,7 @@ export interface FrameState {
   shake: number;
 }
 
+const BENCH_SLOTS: SlotId[] = ['motors', 'props', 'battery', 'arms', 'guard', 'video', 'aerial', 'avionics', 'payload'];
 const tmpV = new THREE.Vector3();
 const tmpQ = new THREE.Quaternion();
 const tmpE = new THREE.Euler();
@@ -257,14 +259,46 @@ export class GameView {
     this.updateLens();
   }
 
-  /** Swap the airframe model (5-inch or whoop). */
-  setQuad(params: QuadParams): void {
+  /** Swap the airframe model. With a look, the model shows the build's parts; without, the plain airframe. */
+  setQuad(params: QuadParams, look?: QuadLook): void {
     this.scene.remove(this.quad.group, this.ghost.group);
-    this.quad = new QuadModel(params);
-    this.ghost = new QuadModel(params, { ghost: true });
+    this.quad = new QuadModel(params, { look });
+    this.ghost = new QuadModel(params, { ghost: true, look });
     this.ghost.group.visible = false;
     this.scene.add(this.quad.group, this.ghost.group);
   }
+
+  // ------------------------------------------------------------------ the workshop's bench
+  // CONTRACT (stubs): the workshop screen shows one drone, still, close up, and
+  // turns it. These are the calls the game makes; see specs/workshop-plan.md.
+
+  /** The build on the bench. Called whenever the shown build changes, previews included, so it must be cheap to call often. */
+  benchShow(_params: QuadParams, _look: QuadLook): void {}
+
+  /** Bring a slot's part to the front and move in on it; null for the whole drone. */
+  benchFocus(_slot: SlotId | null): void {}
+
+  /** Turn the drone by a drag, in CSS pixels. */
+  benchOrbit(_dx: number, _dy: number): void {}
+
+  /** Move in (negative) or out (positive), in wheel notches. */
+  benchZoom(_delta: number): void {}
+
+  /** A part was fitted to this slot: a short flourish on it. */
+  benchPulse(_slot: SlotId): void {}
+
+  /** Where a slot's part is on screen, in CSS pixels from the top left of the canvas. `visible` is false when it is behind the drone or off screen. */
+  benchAnchor(slot: SlotId, out: { x: number; y: number; visible: boolean }): void {
+    // Placeholder until the bench is drawn: the slots in a ring round the middle of the screen.
+    const i = BENCH_SLOTS.indexOf(slot);
+    const a = (i / BENCH_SLOTS.length) * Math.PI * 2 - Math.PI / 2;
+    out.x = this.width / 2 + Math.cos(a) * this.width * 0.12;
+    out.y = this.height / 2 + Math.sin(a) * this.height * 0.16;
+    out.visible = true;
+  }
+
+  /** Draw the bench instead of a flight. */
+  renderBench(_dt: number, _time: number): void {}
 
   setLayout(layout: ResolvedLayout | null, guides: boolean): void {
     this.course.build(layout, guides);

@@ -7,9 +7,13 @@
  * motor sound at all, only the distant quad, so the sound can be switched off.
  */
 
+import type { QuadParams } from '../sim/params';
 import { impact as impactSound, rustle as rustleSound, type ImpactSound } from './impacts';
 
 const BLADES = 3;
+
+/** Sounds of the menus and the workshop. */
+export type UiSound = 'tick' | 'open' | 'equip' | 'locked' | 'level' | 'unlock' | 'back';
 
 export class MotorAudio {
   private ctx: AudioContext | null = null;
@@ -254,6 +258,12 @@ export class MotorAudio {
     const out = this.heardFrom(distance);
     if (this.ctx && out) rustleSound(this.ctx, out, this.ctx.currentTime, Math.min(1, speed / 9));
   }
+
+  /** CONTRACT (stub): a sound of the interface. */
+  ui(_kind: UiSound): void {}
+
+  /** CONTRACT (stub): the aircraft whose motors are heard. The pitch follows its props (blade count) and its size. */
+  setAirframe(_params: QuadParams, _blades = 3): void {}
 
   /** A short tone: gate passed, objective done, warning. */
   beep(freq: number, seconds = 0.09, gain = 0.12): void {

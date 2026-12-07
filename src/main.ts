@@ -30,6 +30,9 @@ import { GameView, type FrameState, type ViewMode } from './render/view';
 import { ALT_HOLD_DEADBAND, EASY_ANGLE_LIMIT, type FlightMode, type Sticks } from './sim/controller';
 import { addSceneryColliders, buildScenery } from './sim/map';
 import { QUAD_PRESETS, type QuadParams } from './sim/params';
+import { AIRFRAMES, buildQuad, type AirframeId, type Build, type Loadout, type SlotId } from './sim/parts';
+import { Workshop, xpForFreeFlight, xpForLesson, xpForOperation, type XpAward } from './game/workshop';
+import { WorkshopScreen } from './ui/workshop';
 import { Quad } from './sim/quad';
 import { EASY_RATES, type RatesProfile } from './sim/rates';
 import { FixedStepper } from './sim/stepper';
@@ -102,7 +105,7 @@ function hoverThrottle(p: QuadParams): number {
   return Math.max(0.05, Math.min(0.9, (command - p.idle) / (1 - p.idle)));
 }
 
-type State = 'menu' | 'ops' | 'school' | 'info' | 'briefing' | 'mbrief' | 'free' | 'flying' | 'paused' | 'debrief' | 'mdebrief' | 'settings' | 'setup' | 'checklist' | 'replay' | 'pilot' | 'leaderboard';
+type State = 'menu' | 'ops' | 'school' | 'info' | 'briefing' | 'mbrief' | 'free' | 'flying' | 'paused' | 'debrief' | 'mdebrief' | 'settings' | 'setup' | 'checklist' | 'replay' | 'pilot' | 'leaderboard' | 'workshop';
 
 const LOSS_TEXT: Record<DroneLoss, string> = {
   crash: 'Drone lost',
@@ -178,6 +181,13 @@ class Game {
   private readonly scenery = buildScenery(this.world);
   private readonly missions = buildMissions(this.scenery);
   private readonly campaign = new CampaignStore(this.store, this.missions);
+  /** Airframes, their levels and the builds saved on them. */
+  private readonly workshop = new Workshop(this.store, { operationDone: (id) => this.campaign.get(id).bestStars >= 1 });
+  private workshopScreen: WorkshopScreen | null = null;
+  /** The build being flown: null on a reference aircraft (flight school). */
+  private build: Build | null = null;
+  /** What the last flight earned its airframe, for the screen after it. */
+  private lastAward: XpAward | null = null;
   private readonly view: GameView;
   private readonly hud: Hud;
   private readonly stepper = new FixedStepper(TICK);
@@ -419,12 +429,13 @@ class Game {
     const next = this.nextMission();
     this.setScreen(
       titleScreen(
-        { progress: this.progress, campaign: this.campaign, missions: this.missions, controller: c, nextMission: next, pilot: this.callsign, waiting: this.uploader.status.waiting },
+        { progress: this.progress, campaign: this.campaign, missions: this.missions, controller: c, nextMission: next, pilot: this.callsign, waiting: this.uploader.status.waiting, workshop: this.workshop },
         {
           play: () => (next ? this.showMissionBriefing(next) : this.showOperations()),
           operations: () => this.showOperations(),
           school: () => this.showSchool(),
           freeFlight: () => this.showFree(),
+          workshop: () => this.showWorkshop(),
           setup: () => this.showSetup('menu'),
           settings: () => this.showSettings('menu'),
           info: () => this.showInfo('menu'),
@@ -445,6 +456,31 @@ class Game {
         { mission: (m) => this.showMissionBriefing(m), back: () => this.showMenu() },
       ),
     );
+  }
+
+  /** The workshop: the drone on the bench, its parts, its levels. */
+  private showWorkshop(): void {
+    this.endFlight();
+    this.state = 'workshop';
+    const view = this.view;
+    this.workshopScreen?.dispose();
+    const screen = new WorkshopScreen({
+      workshop: this.workshop,
+      show: (build) => view.benchShow(build.params, build.look),
+      focus: (slot) => view.benchFocus(slot),
+      pulse: (slot) => view.benchPulse(slot),
+      orbit: (dx, dy) => view.benchOrbit(dx, dy),
+      zoom: (delta) => view.benchZoom(delta),
+      anchor: (slot, out) => view.benchAnchor(slot, out),
+      sound: (kind) => {
+        this.audio.start();
+        this.audio.ui(kind);
+      },
+      testFlight: () => this.startFree(),
+      back: () => this.showMenu(),
+    });
+    this.workshopScreen = screen;
+    this.setScreen(screen.root);
   }
 
   /** The flight school list: stages and lessons. */
@@ -1210,7 +1246,10 @@ class Game {
     if (this.setupScreen) this.setupScreen.update(dt);
     if (this.state === 'menu' || this.state === 'briefing') this.watchController();
 
-    if (this.state === 'replay' && this.replay) this.drawReplay(dt);
+    if (this.state === 'workshop' && this.workshopScreen) {
+      this.view.renderBench(dt, this.clock);
+      this.workshopScreen.frame();
+    } else if (this.state === 'replay' && this.replay) this.drawReplay(dt);
     else if (this.flightActive) this.drawFlight(dt, inp);
     else this.drawAttract(dt);
   };
@@ -1243,6 +1282,9 @@ class Game {
       case 'free':
       case 'pilot':
         if (esc) this.showMenu();
+        break;
+      case 'workshop':
+        if (esc && !this.workshopScreen?.escape()) this.showMenu();
         break;
       case 'leaderboard':
         if (esc) this.closeLeaderboard();
@@ -1878,6 +1920,32 @@ class Game {
   }
 
   /** Start a lesson, an operation or free flight directly (used by the browser checks). */
+  /** Open the workshop. With an airframe, switch to it first (given enough experience to have it, if `xp` is set). */
+  debugWorkshop(airframe?: AirframeId, xp = 0): void {
+    if (xp > 0) for (const id of Object.keys(AIRFRAMES) as AirframeId[]) this.workshop.award(id, xp);
+    if (airframe) this.workshop.setAirframe(airframe);
+    this.showWorkshop();
+  }
+
+  /** Put any build on the bench, whatever is unlocked: for looking at the model. */
+  debugBench(airframe: AirframeId, parts: Partial<Loadout> | null, focus: SlotId | null = null, finish: string | null = null): Build {
+    if (this.state !== 'workshop') this.showWorkshop();
+    const build = buildQuad(airframe, parts, finish);
+    this.view.benchShow(build.params, build.look);
+    this.view.benchFocus(focus);
+    return build;
+  }
+
+  /** Give the active airframe experience, as a flight would. */
+  debugAward(xp: number): XpAward {
+    this.lastAward = this.workshop.award(this.workshop.airframe, xp);
+    this.build = this.build ?? null;
+    void xpForFreeFlight;
+    void xpForLesson;
+    void xpForOperation;
+    return this.lastAward;
+  }
+
   debugStart(id: string | null): void {
     const l = id ? lessonById(id) : undefined;
     const m = id ? this.missions.find((q) => q.id === id) : undefined;

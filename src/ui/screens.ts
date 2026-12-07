@@ -11,6 +11,8 @@ import type { InputManager, InputSource } from '../input/manager';
 import { MappingWizard, sticksFromProfile, WIZARD_PROMPTS, type InputProfile } from '../input/profile';
 import { SKY_PRESETS } from '../render/environment';
 import { QUAD_PRESETS } from '../sim/params';
+import { AIRFRAMES } from '../sim/parts';
+import type { Workshop } from '../game/workshop';
 import { BEGINNER_RATES, DEFAULT_RATES, maxRate, type RatesProfile } from '../sim/rates';
 import { importBetaflightRates } from '../sim/ratesImport';
 import { LESSONS, lessonsInStage, METRIC_INFO, STAGES, type ProgressStore } from '../training';
@@ -198,6 +200,7 @@ export interface TitleModel {
   pilot: string | null;
   /** Recorded flights not yet sent. */
   waiting: number;
+  workshop: Workshop;
 }
 
 export interface TitleActions {
@@ -208,9 +211,17 @@ export interface TitleActions {
   operations(): void;
   school(): void;
   freeFlight(): void;
+  workshop(): void;
   setup(): void;
   settings(): void;
   info(): void;
+}
+
+/** The line under the Workshop button: what is on the bench, and whether a level has opened anything since. */
+function workshopLine(w: Workshop): string {
+  const id = w.airframe;
+  const fresh = w.freshCount(id);
+  return fresh > 0 ? `${AIRFRAMES[id].name} · ${fresh} new` : `${AIRFRAMES[id].name} · level ${w.level(id)}`;
 }
 
 export function titleScreen(m: TitleModel, a: TitleActions): HTMLElement {
@@ -251,6 +262,7 @@ export function titleScreen(m: TitleModel, a: TitleActions): HTMLElement {
       btn('Operations', a.operations, { index: '01', small: `${stars.earned} / ${stars.possible} stars` }),
       btn('Flight school', a.school, { index: '02', small: `${passed} / ${LESSONS.length} passed` }),
       btn('Free flight', a.freeFlight, { index: '03', small: 'no task' }),
+      btn('Workshop', a.workshop, { index: '04', small: workshopLine(m.workshop) }),
     ),
     h(
       'nav',
