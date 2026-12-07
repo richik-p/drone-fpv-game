@@ -174,7 +174,8 @@ export async function main(argv) {
     const kept = index.filter((r) => r.file);
     const count = (list, f) => list.filter(f).length;
     console.log(`\nWrote ${out}`);
-    console.log(`  ${kept.length} flights with a table (${(bytes / 1e6).toFixed(1)} MB), ${index.length - kept.length} listed without one`);
+    const size = bytes < 1e6 ? `${Math.round(bytes / 1e3)} kB` : `${(bytes / 1e6).toFixed(1)} MB`;
+    console.log(`  ${kept.length} flights with a table (${size}), ${index.length - kept.length} listed without one`);
     console.log(`  ${new Set(kept.map((r) => r.pilot)).size} pilots; ${count(kept, (r) => r.completed)} completed, ${count(kept, (r) => !r.completed)} not`);
     if (args.refly) console.log(`  re-fly check: ${count(kept, (r) => r.refly === 'exact')} exact, ${count(kept, (r) => r.refly === 'close')} close, ${count(kept, (r) => r.refly === 'diverged')} diverged, ${count(kept, (r) => r.refly === 'skipped')} not flown`);
     const reasons = new Map();

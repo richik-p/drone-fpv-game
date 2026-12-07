@@ -2,8 +2,8 @@
 
 Status: **phases 0, 1 and 3 are built (2026-12-07).** The game sends flights
 to the owner's database and reads the leaderboard from it. The export runs on
-the owner's machine with the project's secret key; it has been run against a
-stand-in database, not yet against the real one. Phase 2 (ghosts of
+the owner's machine with the project's secret key, and has been run there
+against the real database on its test flights. Phase 2 (ghosts of
 leaderboard flights) is not built.
 Requested by the owner on 2026-12-07: name-only accounts, a store of each
 player's control inputs, replay of a run for the player, and the same data
@@ -326,11 +326,15 @@ NumPy where Python has it: exact re-fly for all, shapes and row counts right,
 states finite, quaternions unit length. With a key that is not the secret one
 it reports that no flights came back and writes nothing.
 
-**Not checked: the real database with the real secret key**, which this
-session does not have and should not. Two things there rest on Supabase's
-documentation rather than on a test: that the secret key is accepted in the
-same two headers as the public one, and the address private files are
-downloaded from (the export tries both that the service has).
+**Run against the real database by the owner** (2026-12-07, on their own
+machine, with their secret key): it listed the three test flights, wrote
+tables for two, found one exact on re-fly (flown with keys in a browser) and
+did not fly the other (driven by test hooks, so marked inexact), and listed
+the third as "run file is cut short", which is right: that one was a
+ten-byte file put there by hand to probe the storage rules. So the secret key
+is accepted as sent, private files download, and a bad recording is listed
+without stopping the export, all on real infrastructure. Not yet seen: an
+export of flights by real pilots, or of flights from Firefox or Safari.
 
 Not built: pictures rendered from the recordings; goals for lessons; Parquet
 or other formats.

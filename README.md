@@ -222,8 +222,8 @@ Checked here:
 
 Not checked:
 
-- **The export against the real database.** It needs the lab's secret key, so
-  it has been run only against a stand-in (`npm run export:selftest`).
+- **An export of real pilots' flights.** The export has been run against the
+  real database by its owner, on test flights only.
 - **Nobody has played the campaign by hand.** Par times, star thresholds and
   the strength of sentries and jammers are first guesses. Most operations have
   not been completed end to end, though tests show each task is possible.

@@ -115,7 +115,7 @@ Plan and the owner's decisions: `telemetry-plan.md`.
 | --- | --- | --- | --- | --- |
 | [x] | T-59 | Phase 0: recorder for every flight, run file format, exact re-fly, replay screen, save to a file | R-50 to R-53 | 14 tests; `tools/replay-test.cjs` passes |
 | [x] | T-60 | Phase 1: username, upload to the lab's database, public leaderboard | R-54 to R-58 | 25 tests; browser run against a stand-in; then against the real database after the owner ran `supabase/schema.sql` (`LIVE=1 node tools/upload-test.cjs` passes) |
-| [x] | T-61 | Phase 3: export for training (flying only, no strike stages), re-fly check, data sheet | R-59 to R-62 | 24 tests; `npm run export:selftest` passes, NumPy loads the tables. Not run against the real database: that needs the owner's secret key, on the owner's machine |
+| [x] | T-61 | Phase 3: export for training (flying only, no strike stages), re-fly check, data sheet | R-59 to R-62 | 24 tests; `npm run export:selftest` passes, NumPy loads the tables. Run by the owner against the real database on its three test flights: two tables, one exact re-fly, one bad file listed and skipped |
 
 ## Log
 
@@ -154,3 +154,4 @@ Plan and the owner's decisions: `telemetry-plan.md`.
 - 2026-12-07 — Owner created the Supabase project and sent its address and public key. Phase 1 built: database script with tested access rules, pilot name screen, upload queue, leaderboard. Not yet run against the real database: its tables do not exist until the owner runs the script.
 - 2026-12-07 — Owner ran the database script. Every request the game makes was tried against the real project by hand and then from a browser: accepted where it should be, without effect where it must not be. Phase 1 is live. Test pilots `zz-test-...` are in the database for the owner to delete.
 - 2026-12-07 — Export built (phase 3). Tested against a stand-in database only, by design: the secret key stays with the owner.
+- 2026-12-07 — Owner ran the export on their machine. First run found nothing and blamed the key, wrongly: the only flights were test pilots', which are left out by default. The export now says which kind of "nothing" it is. Second run, with `--include-test`, exported the test flights from the real database.
