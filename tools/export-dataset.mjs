@@ -73,6 +73,17 @@ function secretKey() {
   return null;
 }
 
+/** Does this look like a key that can read everything: Supabase's new secret key, or an old service_role token? */
+function looksSecret(key) {
+  if (key.startsWith('sb_secret_')) return true;
+  try {
+    const payload = JSON.parse(Buffer.from(key.split('.')[1] ?? '', 'base64url').toString('utf8'));
+    return payload.role === 'service_role';
+  } catch {
+    return false;
+  }
+}
+
 const HOW_TO_KEY = `
 The export needs your Supabase project's SECRET key.
 
@@ -123,7 +134,17 @@ export async function main(argv) {
     console.log(`Reading the list of flights from ${src.url} ...`);
     const rows = await ds.listRuns(src, fetch, filter);
     if (rows.length === 0) {
-      console.log('No flights came back. If the database has flights that pass the filter, check that the key in .env.export is the SECRET key: the publishable one is shown none.');
+      // Say which kind of "nothing" this is: an empty database, only test flights, a filter that fits none, or a key that is shown none.
+      const anyone = await ds.listRuns(src, fetch, { includeTest: true, limit: 1 });
+      const real = anyone.length === 0 ? [] : await ds.listRuns(src, fetch, { limit: 1 });
+      if (anyone.length === 0) {
+        if (looksSecret(key)) console.log('The database has no flights yet. Flights are recorded only for people who entered a pilot name in the game (the chip on the title screen), and only once a flight has ended.');
+        else console.log('No flights came back. Check that the key in .env.export is the SECRET key: the publishable one is shown none.');
+      } else if (real.length === 0) {
+        console.log('The only flights in the database are from test pilots (names starting with "zz-test-"), which the export leaves out.\nTo export those anyway, for instance to try the export:  npm run export -- --include-test');
+      } else {
+        console.log('The database has flights, but none passes the filter you gave. Run it without --pilot, --task, --kind and --since to see everything.');
+      }
       return 1;
     }
     console.log(`${rows.length} flights. Building the map ...`);

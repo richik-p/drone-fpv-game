@@ -156,6 +156,28 @@ print(" ".join(out))
     else check(false, `numpy could not read the tables: ${text.trim().split('\n').pop()}`);
   }
 
+  // Nothing to export is said in the right words for each reason.
+  const say = async (argv) => {
+    const lines = [];
+    const log = console.log;
+    console.log = (...a) => lines.push(a.join(' '));
+    let exit;
+    try {
+      exit = await main(argv);
+    } finally {
+      console.log = log;
+    }
+    return { exit, text: lines.join('\n') };
+  };
+  const none = await say(['--url', base, '--out', join(out, 'none'), '--pilot', 'nobody']);
+  check(none.exit === 1 && /none passes the filter/.test(none.text), 'a filter that fits no flight is reported as that');
+  const kept = rows.splice(0, rows.length, ...rows.filter((r) => r.username.startsWith('zz-test-')));
+  const tests = await say(['--url', base, '--out', join(out, 'tests')]);
+  check(tests.exit === 1 && /only flights in the database are from test pilots/.test(tests.text) && /--include-test/.test(tests.text), 'a database with only test pilots is reported as that, with the option that exports them');
+  const withTests = await say(['--url', base, '--out', join(out, 'with-tests'), '--include-test']);
+  check(withTests.exit === 0 && existsSync(join(out, 'with-tests', 'index.csv')), 'and --include-test exports them');
+  rows.splice(0, rows.length, ...kept);
+
   // And with the wrong key nothing comes out.
   process.env.SUPABASE_SECRET_KEY = 'some-other-key';
   console.log('\nRunning the export with a key that is not the secret one ...');
