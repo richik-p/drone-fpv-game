@@ -1,5 +1,6 @@
 /**
- * The campaign: seven operations over the Brackenfield map, as data.
+ * The campaign over the Brackenfield map, as data: a guided first flight and
+ * ten operations, in the order they open.
  *
  * Fiction only. The other side is never named, nobody is shown, and the things
  * to find and hit are vehicles, stores and aerials. Sentry posts are automatic.
@@ -32,6 +33,13 @@ export function buildMissions(scenery: Scenery): MissionDef[] {
     return { id, kind, label, x: p.x, z: p.z, heading: p.heading ?? 0 };
   };
   const at = (spot: string): { x: number; z: number } => ({ x: place(spot).x, z: place(spot).z });
+  /** A wide marker in the open, `metres` past opening `to` on the line from opening `from`: where to line up, or where to come out. */
+  const beyond = (from: string, to: string, metres: number, agl: number, radius: number): CheckpointDef => {
+    const a = through(from);
+    const b = through(to);
+    const l = Math.hypot(b.x - a.x, b.z - a.z);
+    return { x: b.x + ((b.x - a.x) / l) * metres, z: b.z + ((b.z - a.z) / l) * metres, agl, radius };
+  };
   const launchAt = (spot: string): { x: number; z: number; heading: number } => ({ x: place(spot).x, z: place(spot).z, heading: place(spot).heading ?? 0 });
 
   // The convoy drives the main road westward from the east edge of the map to the road block.
@@ -50,6 +58,42 @@ export function buildMissions(scenery: Scenery): MissionDef[] {
   };
 
   return [
+    {
+      id: 'basic',
+      title: 'Basic Training',
+      tutorial: true,
+      summary: 'Your first flight: take off, fly a short loop round the field, and land.',
+      briefing: [
+        'This is your first flight. The drone holds its own height and keeps itself level, so you only steer it.',
+        'Start the motors, climb, and fly through the first marker. It is straight ahead of you.',
+        'Then turn and follow the markers round the field. Each one shows the way to the next.',
+        'Come back to the pad and land on it. Prompts on the screen tell you which control to use.',
+      ],
+      launch: FIELD_LAUNCH,
+      drones: 5,
+      timeLimit: 600,
+      parTime: 120,
+      targets: [],
+      stages: [
+        {
+          type: 'route',
+          text: 'Fly through the markers',
+          // Straight ahead first; the second is a quarter turn to the right; then round and back toward the pad.
+          checkpoints: [
+            { x: 0, z: 10, agl: 3, radius: 6 },
+            { x: 34, z: 6, agl: 3.5, radius: 6.5 },
+            { x: 52, z: 36, agl: 4, radius: 7 },
+            { x: 34, z: 66, agl: 4, radius: 7 },
+            { x: 6, z: 62, agl: 3.5, radius: 6.5 },
+          ],
+        },
+        { type: 'return', text: 'Go back to the pad and land on it' },
+      ],
+      jammers: [],
+      lookouts: [],
+      // Five markers, home, and five drones in hand come to 1750. A clean flight in the Easy assist (x0.75) still earns three stars however slow it is.
+      stars: [1000, 1300],
+    },
     {
       id: 'first-light',
       title: 'First Light',
@@ -78,6 +122,45 @@ export function buildMissions(scenery: Scenery): MissionDef[] {
       jammers: [],
       lookouts: [],
       stars: [1150, 1600],
+    },
+    {
+      id: 'open-house',
+      title: 'Open House',
+      summary: 'Fly through the open shed by the field, up the track, and through the warehouse.',
+      briefing: [
+        'Buildings are not only in the way. Many of them can be flown through, and later that will keep the drone out of sight.',
+        'You start in front of the steel shed beside the field. Both ends are open. Fly straight through it.',
+        'Follow the markers north up the dirt track to the village. A truck is parked on the track: stay above it.',
+        'Line up on the east door of the warehouse, fly in, down the middle and out of the west door. The doors are wide. Take it slowly.',
+        'Then land in the circle on the track south of the warehouse. You flew over it on the way in. Nothing here is guarded and the clock is generous.',
+      ],
+      launch: launchAt('op.shedLaunch'),
+      drones: 3,
+      timeLimit: 420,
+      parTime: 120,
+      targets: [],
+      stages: [
+        {
+          type: 'route',
+          text: 'Fly through the shed and the warehouse',
+          checkpoints: [
+            through('shed.south', 0.95),
+            through('shed.north', 0.95),
+            { x: -146, z: -40, agl: 5, radius: 6 },
+            { x: -140, z: -84, agl: 5, radius: 6 },
+            { x: -130, z: -152, agl: 5, radius: 6 },
+            beyond('warehouse.west', 'warehouse.east', 13, 2.8, 5),
+            through('warehouse.east', 1),
+            through('warehouse.lane', 1),
+            through('warehouse.west', 1),
+            beyond('warehouse.east', 'warehouse.west', 12, 3, 5),
+          ],
+        },
+        { type: 'deliver', text: 'Land in the circle on the track', drops: [{ ...at('op.trackDrop'), radius: 3.5, label: 'Track' }] },
+      ],
+      jammers: [],
+      lookouts: [],
+      stars: [1350, 1850],
     },
     {
       id: 'eyes-on',
@@ -139,6 +222,34 @@ export function buildMissions(scenery: Scenery): MissionDef[] {
       jammers: [],
       lookouts: [{ ...at('op.farmWatch'), height: 9, range: 150 }],
       stars: [1350, 1900],
+    },
+    {
+      id: 'stock-take',
+      title: 'Stock Take',
+      summary: 'Three things are kept indoors in the village. Find the doorway each can be seen through, or go in.',
+      briefing: [
+        'Three things are kept under cover in the village: a staff car in the middle lock-up of the garages, stores on the ground floor of the big block west of its archway, and a fuel bowser inside the warehouse.',
+        'Each shows only through a doorway, a window or a hole in a roof, or from inside. Find the opening, hold the camera on the target, and mark all three.',
+        'A sentry post at the crossroads watches the street. Its reach is drawn on the map. It cannot see the back of the garages or the far side of the block if you keep close to the wall.',
+        'Hovering in front of a doorway is the whole job. Go slowly near walls.',
+        'To finish, set the drone down between the legs of the water tower north of the village. The tower is just outside the reach of the post: come at it from the north. Three drones.',
+      ],
+      launch: launchAt('op.westLaunch'),
+      drones: 3,
+      timeLimit: 420,
+      parTime: 170,
+      targets: [
+        target('car', 'car', 'Staff car', 'op.garageCar'),
+        target('stores', 'crate', 'Stores', 'op.blockStores'),
+        target('bowser', 'fuel', 'Bowser', 'op.wareBowser'),
+      ],
+      stages: [
+        { type: 'tag', text: 'Mark the three things kept indoors', targets: ['car', 'stores', 'bowser'] },
+        { type: 'deliver', text: 'Land between the legs of the water tower', drops: [{ ...at('op.towerDrop'), radius: 1.6, label: 'Water tower' }] },
+      ],
+      jammers: [],
+      lookouts: [{ ...at('op.crossWatch'), height: 10, range: 90 }],
+      stars: [1500, 2100],
     },
     {
       id: 'needle',
@@ -207,6 +318,34 @@ export function buildMissions(scenery: Scenery): MissionDef[] {
         { ...at('op.cpWatch'), height: 9, range: 140 },
       ],
       stars: [1650, 2300],
+    },
+    {
+      id: 'inside-job',
+      title: 'Inside Job',
+      summary: 'Three targets are parked inside buildings. The only way to hit them is to fly in.',
+      briefing: [
+        'Three things have been moved indoors: a fuel bowser in the warehouse, a staff car inside the archway of the big block, and stores at the back of the right-hand lock-up in the garages.',
+        'Each has to be hit, and that means flying in: through a door, along the archway, or down through a hole in the roof. The warehouse and the lock-up both have one. Hitting the wall beside a target does not count.',
+        'Two sentry posts, at the crossroads and at the road block, cover the street and the east end of the warehouse.',
+        'Every building has a side they cannot see: the south door of the warehouse, the north end of the archway, the back of the garages. The quick way in from the street is open too, if you are fast.',
+        'Five drones. Three targets.',
+      ],
+      launch: launchAt('op.southLaunch'),
+      drones: 5,
+      timeLimit: 360,
+      parTime: 150,
+      targets: [
+        target('bowser', 'fuel', 'Bowser', 'op.wareBowser'),
+        target('car', 'car', 'Staff car', 'op.archCar'),
+        target('stores', 'crate', 'Stores', 'op.garageStores'),
+      ],
+      stages: [{ type: 'strike', text: 'Destroy the three targets indoors', targets: ['bowser', 'car', 'stores'] }],
+      jammers: [],
+      lookouts: [
+        { ...at('op.crossWatch'), height: 10, range: 150 },
+        { ...at('op.cpWatch'), height: 9, range: 140 },
+      ],
+      stars: [1700, 2350],
     },
     {
       id: 'roadblock',

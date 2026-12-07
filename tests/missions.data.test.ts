@@ -5,10 +5,19 @@
  */
 import { describe, expect, it } from 'vitest';
 import { CampaignStore } from '../src/game/campaign';
-import { MissionSession, missionColliders, sightClear, TAG_RANGE } from '../src/game/mission';
+import {
+  MissionSession,
+  missionColliders,
+  POINTS_CHECKPOINT,
+  POINTS_COMPLETE,
+  POINTS_PER_SPARE_DRONE,
+  sightClear,
+  STRIKE_CRASH_GROW,
+  TAG_RANGE,
+} from '../src/game/mission';
 import { buildMissions } from '../src/game/missions';
-import { TARGET_SHAPE } from '../src/game/missionTypes';
-import { addSceneryColliders, buildScenery } from '../src/sim/map';
+import { ASSIST_INFO, TARGET_SHAPE, type MissionDef, type TargetDef } from '../src/game/missionTypes';
+import { addSceneryColliders, buildScenery, FIELD_CLEAR } from '../src/sim/map';
 import { WATER_LEVEL, World } from '../src/sim/world';
 
 const world = new World();
@@ -119,9 +128,9 @@ describe('every opening meant to be flown through is clear', () => {
 });
 
 describe('the campaign fits the map', () => {
-  it('has seven missions with unique ids', () => {
-    expect(missions).toHaveLength(7);
-    expect(new Set(missions.map((m) => m.id)).size).toBe(7);
+  it('is a guided first flight and ten operations, in the order they open', () => {
+    expect(missions.map((m) => m.id)).toEqual(['basic', 'first-light', 'open-house', 'eyes-on', 'courier', 'stock-take', 'needle', 'blackout', 'inside-job', 'roadblock', 'long-reach']);
+    expect(missions.filter((m) => m.tutorial).map((m) => m.id)).toEqual(['basic']);
   });
 
   for (const m of missions) {
@@ -267,5 +276,377 @@ describe('the campaign fits the map', () => {
     const store = new CampaignStore({ getItem: (k) => map.get(k) ?? null, setItem: (k, v) => void map.set(k, v) }, missions);
     expect(store.isUnlocked(missions[0]!)).toBe(true);
     expect(store.isUnlocked(missions[1]!)).toBe(false);
+  });
+});
+
+// ------------------------------------------------------------------ the first flight and the missions through buildings
+
+const byId = (id: string): MissionDef => {
+  const m = missions.find((q) => q.id === id);
+  if (!m) throw new Error(`no mission called ${id}`);
+  return m;
+};
+
+const opening = (name: string): [number, number, number] => {
+  const o = scenery.warzone.openings.find((q) => q.name === name);
+  if (!o) throw new Error(`no opening called ${name}`);
+  return [o.x, world.heightAt(o.x, o.z) + o.agl, o.z];
+};
+
+/** The points a pilot flies to, in order, at the height the markers are at: launch, every marker and drop, and home if the mission ends there. */
+function flightLine(m: MissionDef): { at: [number, number, number]; what: string }[] {
+  const up = (x: number, z: number, agl: number): [number, number, number] => [x, world.heightAt(x, z) + agl, z];
+  const out = [{ at: up(m.launch.x, m.launch.z, 3), what: 'launch' }];
+  for (const s of m.stages) {
+    if (s.type === 'route') s.checkpoints.forEach((c, i) => out.push({ at: up(c.x, c.z, c.agl), what: `marker ${i + 1}` }));
+    if (s.type === 'deliver') for (const d of s.drops) out.push({ at: up(d.x, d.z, 3), what: d.label });
+    if (s.type === 'return') out.push({ at: up(m.launch.x, m.launch.z, 3), what: 'home' });
+  }
+  return out;
+}
+
+/** Is there something solid overhead within 9 m? */
+const underCover = (x: number, y: number, z: number): boolean => {
+  for (let h = 0.6; h <= 9; h += 0.25) if (blocked(x, y + h, z, 0.05)) return true;
+  return false;
+};
+
+/** Of 16 level directions from a point, how many end at a wall within 14 m? */
+function wallsAround(x: number, y: number, z: number): number {
+  let n = 0;
+  for (let k = 0; k < 16; k++) {
+    const a = (k / 16) * Math.PI * 2;
+    for (let d = 0.5; d <= 14; d += 0.25) {
+      if (blocked(x + Math.cos(a) * d, y, z + Math.sin(a) * d, 0.05)) {
+        n++;
+        break;
+      }
+    }
+  }
+  return n;
+}
+
+/** Distance from a parked target's centre to the surface of its box, along a level direction. */
+function toSurface(t: TargetDef, dx: number, dz: number): number {
+  const s = TARGET_SHAPE[t.kind];
+  const cs = Math.cos(t.heading);
+  const sn = Math.sin(t.heading);
+  const lx = Math.abs(dx * cs - dz * sn);
+  const lz = Math.abs(dx * sn + dz * cs);
+  return Math.min(lx > 1e-9 ? s.hx / lx : Infinity, lz > 1e-9 ? s.hz / lz : Infinity);
+}
+
+/**
+ * Who can see a parked target, from points all round it out to marking range.
+ * `engine` counts views the mission rules accept; `real` counts those that are
+ * also clear all the way to the target's own surface. The rules stop checking
+ * about 3 m short of the target's centre, so the two can differ when a thin
+ * wall or a floor stands that close to it.
+ */
+function whoSees(t: TargetDef, distances: number[]): { points: number; engine: number; real: number } {
+  const s = TARGET_SHAPE[t.kind];
+  const g = world.heightAt(t.x, t.z);
+  const cy = g + s.hy;
+  const short = Math.max(3, Math.hypot(s.hx, s.hz) + 0.4);
+  let points = 0;
+  let engine = 0;
+  let real = 0;
+  for (const dist of distances) {
+    for (let k = 0; k < 32; k++) {
+      const a = (k / 32) * Math.PI * 2;
+      for (const up of [1, 1.5, 2.5, 4, 6, 9, 16]) {
+        const x = t.x + Math.cos(a) * dist;
+        const z = t.z + Math.sin(a) * dist;
+        const y = Math.max(world.heightAt(x, z) + up, g + 0.5);
+        if (blocked(x, y, z, 0.4)) continue;
+        points++;
+        if (!sightClear(world, x, y, z, t.x, cy, t.z, 0.5, short)) continue;
+        engine++;
+        const level = Math.hypot(t.x - x, t.z - z);
+        const exit = toSurface(t, (x - t.x) / level, (z - t.z) / level) * (Math.hypot(level, cy - y) / level);
+        if (sightClear(world, x, y, z, t.x, cy, t.z, 0.5, Math.min(short, exit + 0.25))) real++;
+      }
+    }
+  }
+  return { points, engine, real };
+}
+
+describe('the first flight', () => {
+  const m = byId('basic');
+  const route = m.stages[0]!;
+
+  it('is a short loop of wide markers over the field, then home, with nothing to threaten it', () => {
+    expect(m.tutorial).toBe(true);
+    expect(m.stages.map((s) => s.type)).toEqual(['route', 'return']);
+    expect(m.targets).toEqual([]);
+    expect(m.lookouts).toEqual([]);
+    expect(m.jammers).toEqual([]);
+    expect(m.wind).toBeUndefined();
+    if (route.type !== 'route') throw new Error('first stage must be a route');
+    expect(route.checkpoints.length).toBeGreaterThanOrEqual(4);
+    expect(route.checkpoints.length).toBeLessThanOrEqual(5);
+    for (const c of route.checkpoints) {
+      expect(c.radius).toBeGreaterThanOrEqual(6);
+      expect(c.agl).toBeGreaterThanOrEqual(3);
+      expect(c.agl).toBeLessThanOrEqual(5);
+      // Well inside the empty disc round the field.
+      expect(Math.hypot(c.x, c.z)).toBeLessThan(FIELD_CLEAR - 30);
+    }
+    expect(m.drones).toBeGreaterThanOrEqual(5);
+    expect(m.timeLimit).toBeGreaterThanOrEqual(600);
+  });
+
+  it('puts the first marker straight ahead and the second a quarter turn away', () => {
+    if (route.type !== 'route') throw new Error('first stage must be a route');
+    const [a, b] = route.checkpoints;
+    // Heading 0 faces -Z and positive turns left, so the nose points along (-sin, -cos).
+    const fx = -Math.sin(m.launch.heading);
+    const fz = -Math.cos(m.launch.heading);
+    const ax = a!.x - m.launch.x;
+    const az = a!.z - m.launch.z;
+    const ahead = ax * fx + az * fz;
+    const aside = Math.abs(ax * -fz + az * fx);
+    expect(ahead).toBeGreaterThan(25);
+    expect(ahead).toBeLessThan(35);
+    expect(aside).toBeLessThan(1);
+    const bx = b!.x - a!.x;
+    const bz = b!.z - a!.z;
+    const turn = (Math.acos((ax * bx + az * bz) / (Math.hypot(ax, az) * Math.hypot(bx, bz))) * 180) / Math.PI;
+    expect(turn).toBeGreaterThan(70);
+    expect(turn).toBeLessThan(110);
+    // The loop ends near the pad.
+    const last = route.checkpoints[route.checkpoints.length - 1]!;
+    expect(Math.hypot(last.x - m.launch.x, last.z - m.launch.z)).toBeLessThan(30);
+  });
+
+  it('gives three stars for a clean flight in the Easy assist, however slow', () => {
+    if (route.type !== 'route') throw new Error('first stage must be a route');
+    // No time bonus at all, no drone lost.
+    const clean = route.checkpoints.length * POINTS_CHECKPOINT + POINTS_COMPLETE + m.drones * POINTS_PER_SPARE_DRONE;
+    expect(clean * ASSIST_INFO.easy.multiplier).toBeGreaterThanOrEqual(m.stars[1]);
+    // And two stars with a drone lost on the way.
+    expect((clean - POINTS_PER_SPARE_DRONE) * ASSIST_INFO.easy.multiplier).toBeGreaterThanOrEqual(m.stars[0]);
+  });
+});
+
+describe('the two missions a beginner flies', () => {
+  for (const id of ['basic', 'open-house']) {
+    it(`${id}: the straight line from each marker to the next is clear, with a metre to spare`, () => {
+      const line = flightLine(byId(id));
+      for (let i = 0; i + 1 < line.length; i++) {
+        expect(firstHit(line[i]!.at, line[i + 1]!.at, 1), `${id}: ${line[i]!.what} to ${line[i + 1]!.what}`).toBeNull();
+      }
+    });
+  }
+});
+
+describe('Open House', () => {
+  const m = byId('open-house');
+
+  it('goes through two buildings by their widest openings, with no threats', () => {
+    expect(m.lookouts).toEqual([]);
+    expect(m.jammers).toEqual([]);
+    expect(m.targets).toEqual([]);
+    const route = m.stages[0]!;
+    if (route.type !== 'route') throw new Error('first stage must be a route');
+    const indoors = route.checkpoints.filter((c) => underCover(c.x, world.heightAt(c.x, c.z) + c.agl, c.z));
+    expect(indoors.length).toBeGreaterThanOrEqual(5);
+    // Indoors the markers are in openings at least 4.6 m across; outdoors they are wide.
+    for (const c of route.checkpoints) expect(c.radius).toBeGreaterThanOrEqual(indoors.includes(c) ? 2.3 : 5);
+    expect(m.parTime).toBeGreaterThanOrEqual(120);
+  });
+
+  it('lets a quad fly straight through the shed and the warehouse', () => {
+    for (const [a, b] of [['shed.south', 'shed.north'], ['warehouse.east', 'warehouse.west']] as const) {
+      const p = opening(a);
+      const q = opening(b);
+      const l = Math.hypot(q[0] - p[0], q[1] - p[1], q[2] - p[2]);
+      const out = (k: number, at: [number, number, number]): [number, number, number] => [at[0] + ((q[0] - p[0]) / l) * k, at[1] + ((q[1] - p[1]) / l) * k, at[2] + ((q[2] - p[2]) / l) * k];
+      // With a metre and a half on every side, not just room for the airframe.
+      expect(firstHit(out(-6, p), out(6, q), 1.5), `${a} to ${b}`).toBeNull();
+    }
+  });
+});
+
+describe('Stock Take', () => {
+  const m = byId('stock-take');
+
+  it('keeps its three targets inside buildings', () => {
+    expect(m.targets).toHaveLength(3);
+    for (const t of m.targets) {
+      const y = world.heightAt(t.x, t.z) + 0.8;
+      expect(wallsAround(t.x, y, t.z), `${t.id}: walls round it`).toBeGreaterThanOrEqual(10);
+    }
+  });
+
+  it('hides them from most of the open, but not from everywhere', () => {
+    for (const t of m.targets) {
+      const far = whoSees(t, [20, 32, 48, 62]);
+      expect(far.real, `${t.id}: places to see it from`).toBeGreaterThan(12);
+      expect(far.real / far.points, `${t.id}: share of the open that sees it`).toBeLessThan(0.3);
+    }
+  });
+
+  it('can rarely be marked through a wall', () => {
+    // The rules stop checking a sight line about 3 m short of the target, so a
+    // thin inner wall or a floor that close can be seen through. No outside
+    // wall is that close to any of these; what is left is counted here so it
+    // cannot grow unnoticed.
+    for (const t of m.targets) {
+      const all = whoSees(t, [5, 8, 12, 20, 32, 48, 62]);
+      expect((all.engine - all.real) / all.engine, `${t.id}: share of accepted views that pass through something solid`).toBeLessThan(0.15);
+    }
+  });
+
+  it('ends on a patch of bare ground that fits between the legs of the water tower', () => {
+    const last = m.stages[m.stages.length - 1]!;
+    if (last.type !== 'deliver') throw new Error('last stage must be a landing');
+    const d = last.drops[0]!;
+    const g = world.heightAt(d.x, d.z);
+    expect(underCover(d.x, g + 0.5, d.z)).toBe(true);
+    for (let k = 0; k < 16; k++) {
+      const a = (k / 16) * Math.PI * 2;
+      expect(blocked(d.x + Math.cos(a) * d.radius, g + 0.4, d.z + Math.sin(a) * d.radius, 0.25), 'edge of the circle').toBe(false);
+    }
+    // The sentry cannot reach it.
+    for (const l of m.lookouts) expect(Math.hypot(d.x - l.x, d.z - l.z)).toBeGreaterThan(l.range);
+  });
+
+  it('has places to look at each target from where the sentry cannot see the drone', () => {
+    const post = m.lookouts[0]!;
+    const eye = world.heightAt(post.x, post.z) + post.height;
+    const seenByPost = (x: number, y: number, z: number): boolean => Math.hypot(x - post.x, y - eye, z - post.z) <= post.range && sightClear(world, post.x, eye, post.z, x, y, z, 2, 0.5);
+    for (const t of m.targets) {
+      const s = TARGET_SHAPE[t.kind];
+      const g = world.heightAt(t.x, t.z);
+      const cy = g + s.hy;
+      const short = Math.max(3, Math.hypot(s.hx, s.hz) + 0.4);
+      let hidden = 0;
+      for (const dist of [5, 8, 12, 20, 32, 48, 62]) {
+        for (let k = 0; k < 32; k++) {
+          const a = (k / 32) * Math.PI * 2;
+          for (const up of [1, 1.5, 2.5, 4]) {
+            const x = t.x + Math.cos(a) * dist;
+            const z = t.z + Math.sin(a) * dist;
+            const y = Math.max(world.heightAt(x, z) + up, g + 0.5);
+            if (blocked(x, y, z, 0.4) || seenByPost(x, y, z)) continue;
+            // A real view: clear all the way to the target's own surface.
+            const level = Math.hypot(t.x - x, t.z - z);
+            const exit = toSurface(t, (x - t.x) / level, (z - t.z) / level) * (Math.hypot(level, cy - y) / level);
+            if (sightClear(world, x, y, z, t.x, cy, t.z, 0.5, Math.min(short, exit + 0.25))) hidden++;
+          }
+        }
+      }
+      expect(hidden, `${t.id}: hidden places to see it from`).toBeGreaterThan(20);
+    }
+    // The back door of the garages is out of the post's sight below 3 m; the front doors are not.
+    const at = (name: string, up: number): boolean => {
+      const o = scenery.warzone.openings.find((q) => q.name === name)!;
+      return seenByPost(o.x, world.heightAt(o.x, o.z) + up, o.z);
+    };
+    for (const up of [0.8, 1.5, 2.5]) expect(at('garages.through', up), `back of the garages at ${up} m`).toBe(false);
+    expect(at('garages.bay1', 0.8) || at('garages.bay2', 0.8) || at('garages.bay3', 0.8)).toBe(true);
+    // The launch point is out of its range.
+    expect(Math.hypot(m.launch.x - post.x, m.launch.z - post.z)).toBeGreaterThan(post.range);
+  });
+});
+
+describe('Inside Job', () => {
+  const m = byId('inside-job');
+  const waysIn: Record<string, string[]> = {
+    bowser: ['warehouse.side', 'warehouse.east'],
+    car: ['block.arch-north', 'block.arch-south'],
+    stores: ['garages.bay3'],
+  };
+
+  it('keeps its three targets inside buildings', () => {
+    expect(m.targets.map((t) => t.id).sort()).toEqual(Object.keys(waysIn).sort());
+    for (const t of m.targets) {
+      const y = world.heightAt(t.x, t.z) + 0.8;
+      expect(wallsAround(t.x, y, t.z), `${t.id}: walls round it`).toBeGreaterThanOrEqual(8);
+    }
+  });
+
+  it('can be flown into: from outside each door, through it, to the target', () => {
+    for (const t of m.targets) {
+      const s = TARGET_SHAPE[t.kind];
+      const cy = world.heightAt(t.x, t.z) + s.hy;
+      for (const name of waysIn[t.id]!) {
+        const door = opening(name);
+        const dx = door[0] - t.x;
+        const dz = door[2] - t.z;
+        const l = Math.hypot(dx, dz);
+        const outside: [number, number, number] = [door[0] + (dx / l) * 8, door[1], door[2] + (dz / l) * 8];
+        expect(firstHit(outside, door, 0.3), `${t.id}: up to ${name}`).toBeNull();
+        // Stop at the target's own surface.
+        const reach = toSurface(t, dx / l, dz / l) + 0.35;
+        const f = (l - reach) / l;
+        expect(firstHit(door, [door[0] - dx * f, door[1] + (cy - door[1]) * f, door[2] - dz * f], 0.3), `${t.id}: from ${name} to the target`).toBeNull();
+      }
+    }
+  });
+
+  it('can be dived on through the holes in the roofs', () => {
+    // The bowser stands under a missing panel of the warehouse roof: straight down from 14 m.
+    const bowser = m.targets.find((t) => t.id === 'bowser')!;
+    const gb = world.heightAt(bowser.x, bowser.z);
+    expect(firstHit([bowser.x, gb + 14, bowser.z], [bowser.x, gb + 2 * TARGET_SHAPE[bowser.kind].hy + 0.35, bowser.z], 0.3), 'down on the bowser').toBeNull();
+    // The roof is gone over the front half of the right-hand lock-up: a steep dive from above its door.
+    const stores = m.targets.find((t) => t.id === 'stores')!;
+    const shape = TARGET_SHAPE[stores.kind];
+    const gs = world.heightAt(stores.x, stores.z);
+    const door = opening('garages.bay3');
+    const dx = door[0] - stores.x;
+    const dz = door[2] - stores.z;
+    const l = Math.hypot(dx, dz);
+    const from: [number, number, number] = [door[0] + (dx / l) * 1.5, gs + 9, door[2] + (dz / l) * 1.5];
+    const cy = gs + shape.hy;
+    const len = Math.hypot(stores.x - from[0], cy - from[1], stores.z - from[2]);
+    const f = (len - (Math.hypot(shape.hx, shape.hz) + 0.5)) / len;
+    expect(firstHit(from, [from[0] + (stores.x - from[0]) * f, from[1] + (cy - from[1]) * f, from[2] + (stores.z - from[2]) * f], 0.3), 'down on the stores').toBeNull();
+  });
+
+  it('cannot be hit from the wrong side of a wall', () => {
+    // A crash within STRIKE_CRASH_GROW of a target counts as a hit. A crashed
+    // quad lies within a quarter of a metre of what it hit, so look for free
+    // air that close to a wall, that close to the target, with the wall between.
+    for (const t of m.targets) {
+      const s = TARGET_SHAPE[t.kind];
+      const g = world.heightAt(t.x, t.z);
+      const cs = Math.cos(t.heading);
+      const sn = Math.sin(t.heading);
+      const bad: string[] = [];
+      for (let lx = -(s.hx + STRIKE_CRASH_GROW); lx <= s.hx + STRIKE_CRASH_GROW; lx += 0.1) {
+        for (let lz = -(s.hz + STRIKE_CRASH_GROW); lz <= s.hz + STRIKE_CRASH_GROW; lz += 0.1) {
+          if (Math.abs(lx) <= s.hx && Math.abs(lz) <= s.hz) continue;
+          for (const up of [0.4, 1, 1.8, 2.6]) {
+            if (up > 2 * s.hy + STRIKE_CRASH_GROW) continue;
+            const x = t.x + lx * cs + lz * sn;
+            const z = t.z - lx * sn + lz * cs;
+            const y = g + up;
+            if (blocked(x, y, z, 0.05) || !blocked(x, y, z, 0.25)) continue;
+            const nx = Math.max(-s.hx, Math.min(s.hx, lx));
+            const nz = Math.max(-s.hz, Math.min(s.hz, lz));
+            const near: [number, number, number] = [t.x + nx * cs + nz * sn, Math.min(y, g + 2 * s.hy), t.z - nx * sn + nz * cs];
+            if (firstHit([x, y, z], near, 0.04) !== null) bad.push(`${x.toFixed(2)}, ${y.toFixed(2)}, ${z.toFixed(2)}`);
+          }
+        }
+      }
+      expect(bad, `${t.id}: spots behind a wall but in range`).toEqual([]);
+    }
+  });
+
+  it('has a way in to each building that no sentry can see', () => {
+    for (const name of ['warehouse.side', 'block.arch-north', 'garages.through']) {
+      const o = scenery.warzone.openings.find((q) => q.name === name)!;
+      for (const post of m.lookouts) {
+        const eye = world.heightAt(post.x, post.z) + post.height;
+        for (const up of [0.8, 1.5, 2.5]) {
+          const y = world.heightAt(o.x, o.z) + up;
+          const inRange = Math.hypot(o.x - post.x, y - eye, o.z - post.z) <= post.range;
+          expect(inRange && sightClear(world, post.x, eye, post.z, o.x, y, o.z, 2, 0.5), `${name} at ${up} m`).toBe(false);
+        }
+      }
+    }
   });
 });

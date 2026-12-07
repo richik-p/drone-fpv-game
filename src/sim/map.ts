@@ -129,6 +129,28 @@ function shed(out: StructBox[], world: World, px: number, pz: number, yaw: numbe
   placed(out, world, px, pz, yaw, 0, h - 0.5, halfL, halfW, 0.5, 0.12, 'metal', g);
 }
 
+/** The open steel shed beside the flying field, at the end of the dirt track. */
+const SHED = { x: -150, z: 20, yaw: 0.12 };
+
+/**
+ * Name the two ends of the shed and a launch point in front of it, so a
+ * mission can be flown through it. The numbers repeat those in `shed`: the
+ * ends are 14 m wide and open from the floor to the header beam, 5 m up.
+ */
+function nameShed(wz: Warzone, world: World): void {
+  const g = world.heightAt(SHED.x, SHED.z) - 0.1;
+  const cs = Math.cos(SHED.yaw);
+  const sn = Math.sin(SHED.yaw);
+  const at = (lz: number): { x: number; z: number } => ({ x: SHED.x + lz * sn, z: SHED.z + lz * cs });
+  for (const [tag, lz] of [['south', 12], ['mid', 0], ['north', -12]] as const) {
+    const p = at(lz);
+    wz.openings.push({ name: `shed.${tag}`, x: p.x, z: p.z, agl: g + 2.57 - world.heightAt(p.x, p.z), width: 13.7, height: 4.86 });
+  }
+  // Nine metres out from the south end, looking straight through. Inside the shed's own tree-free circle.
+  const l = at(21);
+  wz.places['op.shedLaunch'] = { x: l.x, z: l.z, heading: SHED.yaw };
+}
+
 function containers(out: StructBox[], world: World, px: number, pz: number, yaw: number): void {
   const g = world.heightAt(px, pz) - 0.05;
   const hx = 3.03;
@@ -153,8 +175,9 @@ export function buildScenery(world: World, seed = 7): Scenery {
   for (const c of warzone.cylinders) cylinders.push(c);
 
   bando(boxes, world, -20, -205, 0.25);
-  shed(boxes, world, -150, 20, 0.12);
+  shed(boxes, world, SHED.x, SHED.z, SHED.yaw);
   containers(boxes, world, 138, -30, -0.35);
+  nameShed(warzone, world);
 
   // Silo pair
   const sx = -172;
