@@ -17,6 +17,10 @@ import { buildMissions } from './game/missions';
 import type { Assist, DroneLoss, MissionDef, OpsMarker } from './game/missionTypes';
 import { loadSettings, safeStorage, saveSettings, type Settings } from './game/settings';
 import { TutorialCoach, type CoachState } from './game/tutorial';
+import { RunRecorder } from './telemetry/recorder';
+import { refly } from './telemetry/refly';
+import { blankStateSample, encodeRun, runSeconds, sampleState, sampleSticks, type Run, type RunKind } from './telemetry/run';
+import { ReplayScreen } from './ui/replay';
 import { InputManager, type InputFrame } from './input/manager';
 import { GameView, type FrameState, type ViewMode } from './render/view';
 import { ALT_HOLD_DEADBAND, EASY_ANGLE_LIMIT, type FlightMode, type Sticks } from './sim/controller';
@@ -55,13 +59,25 @@ const CALM: WindConfig = { speed: 0, heading: 0, gust: 0 };
 /** Most the quad will tilt when it levels itself in the self-levelling assist (deg). Easy is gentler. */
 const ANGLE_TILT = 50;
 
+/** A fresh id for a recorded flight. */
+function newRunId(): string {
+  try {
+    if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') return crypto.randomUUID();
+  } catch {
+    /* not available in this context: fall through */
+  }
+  // Good enough to tell runs apart where the browser offers nothing better.
+  const hex = (n: number): string => Math.floor(Math.random() * 16 ** n).toString(16).padStart(n, '0');
+  return `${hex(8)}-${hex(4)}-4${hex(3)}-a${hex(3)}-${hex(6)}${hex(6)}`;
+}
+
 /** Throttle command at which this airframe hovers, 0..1 (thrust goes with the square of the command). */
 function hoverThrottle(p: QuadParams): number {
   const command = Math.sqrt((p.mass * 9.80665) / (p.motors.length * p.maxThrust));
   return Math.max(0.05, Math.min(0.9, (command - p.idle) / (1 - p.idle)));
 }
 
-type State = 'menu' | 'ops' | 'school' | 'info' | 'briefing' | 'mbrief' | 'free' | 'flying' | 'paused' | 'debrief' | 'mdebrief' | 'settings' | 'setup' | 'checklist';
+type State = 'menu' | 'ops' | 'school' | 'info' | 'briefing' | 'mbrief' | 'free' | 'flying' | 'paused' | 'debrief' | 'mdebrief' | 'settings' | 'setup' | 'checklist' | 'replay';
 
 const LOSS_TEXT: Record<DroneLoss, string> = {
   crash: 'Drone lost',
@@ -168,6 +184,24 @@ class Game {
   private viewMode: ViewMode = 'fpv';
   /** The current flight uses the Easy assist (height hold). */
   private easy = false;
+  /** Records the current flight: controls, state and events. */
+  private recorder: RunRecorder | null = null;
+  /** The sticks as the simulation is given them: rounded to 32 bits, so a recording holds exactly what was flown. */
+  private readonly simSticks: Sticks = { roll: 0, pitch: 0, yaw: 0, throttle: 0 };
+  /** A recorded flight being played back. */
+  private replay: {
+    run: Run;
+    time: number;
+    playing: boolean;
+    speed: number;
+    from: 'mdebrief' | 'debrief' | 'paused';
+    view: 'chase' | 'fpv';
+    screen: ReplayScreen;
+  } | null = null;
+  private readonly replaySample = blankStateSample();
+  private readonly replaySticks: Sticks = { roll: 0, pitch: 0, yaw: 0, throttle: 0 };
+  private readonly replayProps = [0, 0, 0, 0];
+  private readonly replayOmega = [0, 0, 0, 0];
   /** The guided first flight: its coach, while that mission is being flown. */
   private coach: TutorialCoach | null = null;
   private readonly coachState: CoachState = {
@@ -442,6 +476,7 @@ class Game {
         again: () => this.startMission(def),
         next: () => (next ? this.showMissionBriefing(next) : this.showOperations()),
         menu: () => this.showOperations(),
+        replay: this.canReplay() ? () => this.showReplay('mdebrief') : undefined,
       }),
     );
   }
@@ -530,6 +565,7 @@ class Game {
         settings: () => this.showSettings('paused'),
         setup: () => this.showSetup('paused'),
         info: () => this.showInfo('paused'),
+        replay: this.canReplay() ? () => this.showReplay('paused') : undefined,
         quit: () => {
           this.session?.abort('Left the lesson');
           this.mission?.abort('Called off');
@@ -573,6 +609,7 @@ class Game {
         again: () => this.startLesson(l),
         next: () => (next ? this.showBriefing(next) : this.showSchool()),
         menu: () => this.showSchool(),
+        replay: this.canReplay() ? () => this.showReplay('debrief') : undefined,
       }),
     );
   }
@@ -607,10 +644,158 @@ class Game {
     }
     this.audio.setVolume(s.volume);
     this.audio.setMuted(!s.sound);
-    if (this.flightActive && !this.lessonRates && !this.easy) this.quad.fc.config.rates = s.rates;
-    if (this.flightActive) this.quad.fc.config.throttleLimit = s.throttleLimit / 100;
-    if (this.flightActive && !this.easy) this.quad.fc.config.throttleExpo = s.throttleExpo / 100;
+    if (this.flightActive) {
+      const c = this.quad.fc.config;
+      const before = JSON.stringify([c.rates, c.throttleLimit, c.throttleExpo]);
+      if (!this.lessonRates && !this.easy) c.rates = s.rates;
+      c.throttleLimit = s.throttleLimit / 100;
+      if (!this.easy) c.throttleExpo = s.throttleExpo / 100;
+      // The recording holds the settings the flight started with; a change mid-flight is beyond it.
+      if (JSON.stringify([c.rates, c.throttleLimit, c.throttleExpo]) !== before) this.recorder?.markInexact();
+    }
     if (save) saveSettings(this.store, s);
+  }
+
+  // ------------------------------------------------------------------ replay
+
+  /** Is there a recorded flight with something in it to show? */
+  private canReplay(): boolean {
+    return this.recorder !== null && this.recorder.seconds > 0.5;
+  }
+
+  /** Play back the flight just flown (or, from the pause menu, the flight so far). */
+  private showReplay(from: 'mdebrief' | 'debrief' | 'paused'): void {
+    const rec = this.recorder;
+    if (!rec || !this.flightActive) return;
+    const run = rec.snapshot();
+    const h = run.header;
+    const title = this.missionDef && h.kind === 'operation' ? `${missionLabel(this.missions, this.missionDef)}: ${this.missionDef.title}` : this.lesson && h.kind === 'lesson' ? this.lesson.title : 'Free flight';
+    const r = h.result;
+    const outcome = !r ? 'Flight in progress' : r.completed ? (r.medal && r.medal !== 'none' ? `Completed: ${r.medal}` : r.score !== null ? `Completed: ${r.score} points` : 'Completed') : (r.reason ?? 'Not completed');
+    const screen = new ReplayScreen(title, outcome, {
+      toggle: () => this.toggleReplay(),
+      seek: (t) => this.seekReplay(t),
+      speed: (x) => {
+        if (this.replay) this.replay.speed = x;
+      },
+      view: () => this.replayView(),
+      save: () => void this.saveRun(run, screen),
+      back: () => this.closeReplay(),
+    });
+    this.replay = { run, time: 0, playing: true, speed: 1, from, view: 'chase', screen };
+    this.state = 'replay';
+    this.audio.silence();
+    this.setScreen(screen.el);
+    // Space and the arrow keys drive the replay, so they must not also press buttons or scroll.
+    this.input.capture = true;
+    this.view.setMode('chase');
+  }
+
+  private closeReplay(): void {
+    const r = this.replay;
+    this.replay = null;
+    this.view.setMode(this.viewMode);
+    if (!r || !this.flightActive) this.showMenu();
+    else if (r.from === 'mdebrief') this.showMissionDebrief();
+    else if (r.from === 'debrief') this.showDebrief();
+    else this.pause();
+  }
+
+  private toggleReplay(): void {
+    const r = this.replay;
+    if (!r) return;
+    // At the end, Play starts over.
+    if (!r.playing && r.time >= runSeconds(r.run) - 0.01) r.time = 0;
+    r.playing = !r.playing;
+  }
+
+  private seekReplay(seconds: number): void {
+    const r = this.replay;
+    if (!r) return;
+    r.time = Math.max(0, Math.min(runSeconds(r.run), seconds));
+    // The following camera starts afresh at the new place rather than swinging across the map to it.
+    this.view.setMode(r.view);
+  }
+
+  private replayView(): void {
+    const r = this.replay;
+    if (!r) return;
+    r.view = r.view === 'chase' ? 'fpv' : 'chase';
+    this.view.setMode(r.view);
+  }
+
+  /** Write the recording to a file the pilot keeps: the same bytes that an upload would send. */
+  private async saveRun(run: Run, screen: ReplayScreen): Promise<void> {
+    try {
+      const bytes = encodeRun(run);
+      let blob = new Blob([bytes as BlobPart], { type: 'application/octet-stream' });
+      let ext = 'stkr';
+      if (typeof CompressionStream !== 'undefined') {
+        blob = await new Response(blob.stream().pipeThrough(new CompressionStream('gzip'))).blob();
+        ext = 'stkr.gz';
+      }
+      const name = `sticktime-${run.header.task ?? 'free-flight'}-${run.header.startedAt.slice(0, 19).replace(/[:T]/g, '-')}.${ext}`;
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = name;
+      document.body.append(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 30000);
+      screen.say(`Saved ${name} (${Math.max(1, Math.round(blob.size / 1024))} kB)`);
+    } catch {
+      screen.say('Could not save the file here');
+    }
+  }
+
+  private drawReplay(dt: number): void {
+    const r = this.replay!;
+    const duration = runSeconds(r.run);
+    if (r.playing) {
+      r.time += dt * r.speed;
+      if (r.time >= duration) {
+        r.time = duration;
+        r.playing = false;
+      }
+    }
+    const st = sampleState(r.run, r.time, this.replaySample);
+    const fs = this.fs;
+    fs.pos.set(st.x, st.y, st.z);
+    fs.quat.set(st.qx, st.qy, st.qz, st.qw);
+    // The props turn at the speed the recorded motor commands ask for.
+    const omega = st.armed ? st.motor * this.quad.params.maxOmega : 0;
+    const turn = r.playing ? omega * dt * r.speed : 0;
+    for (let i = 0; i < 4; i++) {
+      this.replayOmega[i] = omega;
+      this.replayProps[i] = (this.replayProps[i]! + turn) % (Math.PI * 2);
+    }
+    fs.propAngle = this.replayProps;
+    fs.motorOmega = this.replayOmega;
+    fs.armed = st.armed;
+    fs.time = this.clock;
+    fs.dt = dt;
+    fs.linkNoise = 0;
+    fs.fade = 1;
+    fs.course = this.session ? this.session.hud : this.mission ? this.mission.hud : null;
+    fs.wind = this.world.windConfig;
+    fs.ghost = null;
+    fs.shake = 0;
+    this.view.render(fs);
+
+    sampleSticks(r.run, r.time, this.replaySticks);
+    const ground = Math.max(this.world.heightAt(st.x, st.z), this.world.waterLevel);
+    r.screen.update({
+      time: r.time,
+      duration,
+      playing: r.playing,
+      speed: r.speed,
+      groundSpeed: st.speed,
+      height: Math.max(0, st.y - ground),
+      sticks: this.replaySticks,
+      armed: st.armed,
+      crashed: st.crashed,
+    });
   }
 
   // ------------------------------------------------------------------ starting and ending flights
@@ -626,14 +811,16 @@ class Game {
     batteryUsed: number;
     drain: boolean;
     spawn: { x: number; y: number; z: number; heading: number };
+    /** What is being flown, for the recording. */
+    run: { kind: RunKind; task: string | null; assist: string | null };
   }): void {
     const key = QUAD_PRESETS[o.quad] ? o.quad : 'freestyle5';
     const params: QuadParams = QUAD_PRESETS[key]!;
     this.quadKey = key;
     const easy = o.easy === true;
-    this.quad = new Quad(params, {
+    const controller = {
       rates: easy ? EASY_RATES : o.rates,
-      mode: easy ? 'angle' : o.mode,
+      mode: easy ? ('angle' as const) : o.mode,
       acroTrainerLimit: !easy && o.mode === 'acro' ? o.trainer : 0,
       throttleLimit: this.settings.throttleLimit / 100,
       altHold: easy,
@@ -641,6 +828,24 @@ class Game {
       // Manual throttle: flatten the curve around the hover point, as pilots do with Betaflight's throttle expo.
       throttleMid: hoverThrottle(params),
       throttleExpo: easy ? 0 : this.settings.throttleExpo / 100,
+    };
+    this.quad = new Quad(params, controller);
+    this.replay = null;
+    this.recorder = new RunRecorder({
+      game: __GAME_VERSION__,
+      id: newRunId(),
+      startedAt: new Date().toISOString(),
+      kind: o.run.kind,
+      task: o.run.task,
+      assist: o.run.assist,
+      quad: key,
+      // A copy: the pilot's rates can be edited later, the recording must keep what was flown.
+      controller: JSON.parse(JSON.stringify(controller)) as typeof controller,
+      cameraTilt: this.settings.cameraTilt,
+      wind: { ...o.wind },
+      batteryDrain: o.drain,
+      input: this.input.frame.source,
+      view: this.settings.camera,
     });
     this.easy = easy;
     this.input.climbMode = easy;
@@ -677,6 +882,7 @@ class Game {
     q.battery.usedMah = usedMah;
     q.battery.voltage = q.battery.openCircuit();
     q.battery.displayVoltage = q.battery.voltage;
+    this.recorder?.spawn(q, heading);
     this.history.reset(q.pos, q.quat);
     this.input.zeroKeyboardThrottle();
     this.wasCrashed = false;
@@ -711,6 +917,7 @@ class Game {
     this.shake = 0;
     this.coach = def.tutorial ? new TutorialCoach() : null;
     this.configureFlight({
+      run: { kind: 'operation', task: def.id, assist },
       quad: def.quad ?? 'freestyle5',
       mode: assist === 'angle' ? 'angle' : 'acro',
       trainer: assist === 'limit' ? 55 : 0,
@@ -749,6 +956,7 @@ class Game {
     this.lessonRates = s.rates !== undefined;
     this.view.setLayout(session.layout, s.guides === true);
     this.configureFlight({
+      run: { kind: 'lesson', task: l.id, assist: null },
       quad: s.quad ?? 'freestyle5',
       mode: s.mode ?? 'acro',
       trainer: s.acroTrainerLimit ?? 0,
@@ -779,6 +987,7 @@ class Game {
     const start = starts[st.freeStart] ?? FREE_SPAWN;
     const y = this.world.heightAt(start.x, start.z) + SPAWN_HEIGHT;
     this.configureFlight({
+      run: { kind: 'free', task: null, assist: st.freeAssist },
       quad: st.quad,
       mode: st.freeAssist === 'angle' ? 'angle' : 'acro',
       trainer: st.freeAssist === 'limit' ? 55 : 0,
@@ -804,6 +1013,8 @@ class Game {
     this.world.windConfig = CALM;
     this.easy = false;
     this.input.climbMode = false;
+    this.recorder = null;
+    this.replay = null;
   }
 
   // ------------------------------------------------------------------ frame loop
@@ -822,7 +1033,8 @@ class Game {
     if (this.setupScreen) this.setupScreen.update(dt);
     if (this.state === 'menu' || this.state === 'briefing') this.watchController();
 
-    if (this.flightActive) this.drawFlight(dt, inp);
+    if (this.state === 'replay' && this.replay) this.drawReplay(dt);
+    else if (this.flightActive) this.drawFlight(dt, inp);
     else this.drawAttract(dt);
   };
 
@@ -859,6 +1071,17 @@ class Game {
       case 'info':
         if (esc) this.closeOverlay();
         break;
+      case 'replay': {
+        const r = this.replay;
+        if (esc || !r) this.closeReplay();
+        else {
+          if (k.takeKey('Space')) this.toggleReplay();
+          if (k.takeKey('ArrowLeft')) this.seekReplay(r.time - 5);
+          if (k.takeKey('ArrowRight')) this.seekReplay(r.time + 5);
+          if (k.takeKey('KeyC')) this.replayView();
+        }
+        break;
+      }
       case 'menu':
         break;
     }
@@ -879,6 +1102,7 @@ class Game {
   private cycleCamera(): void {
     this.viewMode = this.viewMode === 'fpv' ? 'chase' : this.viewMode === 'chase' ? 'los' : 'fpv';
     this.view.setMode(this.viewMode);
+    this.recorder?.note('view', this.viewMode);
     // First and third person are remembered for the next flight; the view from the ground is not.
     if (this.viewMode !== 'los' && this.settings.camera !== this.viewMode) {
       this.settings.camera = this.viewMode;
@@ -934,8 +1158,17 @@ class Game {
     const quad = this.quad;
     const session = this.session;
     const mission = this.mission;
-    const sticks = this.debugSticks ?? inp.sticks;
-    quad.fc.setInputRate(Math.max(20, Math.min(360, this.fps)));
+    // What the simulation flies on is rounded to 32 bits (sticks) and whole hertz (the rate they arrive at),
+    // so that the recording holds exactly those values and the flight can be flown again tick for tick.
+    const from = this.debugSticks ?? inp.sticks;
+    const sticks = this.simSticks;
+    sticks.roll = Math.fround(from.roll);
+    sticks.pitch = Math.fround(from.pitch);
+    sticks.yaw = Math.fround(from.yaw);
+    sticks.throttle = Math.fround(from.throttle);
+    const inputRate = Math.round(Math.max(20, Math.min(360, this.fps)));
+    quad.fc.setInputRate(inputRate);
+    const rec = this.recorder;
 
     if (inp.reset && this.finishAt < 0) {
       this.restartFlight();
@@ -944,9 +1177,12 @@ class Game {
     // A lost drone cannot be armed again; wait for the next one.
     if (!(mission && mission.awaitingRespawn)) this.handleArming(inp);
 
+    rec?.frame(sticks, inputRate);
     const n = this.stepper.advance(dt);
     for (let i = 0; i < n; i++) {
+      rec?.beforeTick(quad);
       quad.step(TICK, sticks, this.world);
+      rec?.afterTick(quad);
       if (session) session.step(TICK, quad, sticks);
       if (mission) mission.step(TICK, quad, sticks);
       this.history.push(quad.pos, quad.quat);
@@ -980,6 +1216,8 @@ class Game {
     }
     if (mission && mission.result && this.finishAt < 0) {
       this.campaign.record(mission.result);
+      const mr = mission.result;
+      this.recorder?.finish({ completed: mr.completed, score: mr.score, stars: mr.stars, medal: null, time: mr.time, reason: mr.failReason });
       this.finishAt = this.clock + 2.4;
       if (mission.result.completed) {
         this.audio.beep(1047, 0.12, 0.1);
@@ -996,6 +1234,7 @@ class Game {
     if (session && session.result && this.finishAt < 0) {
       const r = session.result;
       this.progress.record(r);
+      this.recorder?.finish({ completed: r.completed, score: r.score, stars: null, medal: r.medal, time: r.duration, reason: r.failReason });
       if (r.completed && r.isPersonalBest) this.progress.saveGhost(r.lessonId, session.ghostTrack());
       this.finishAt = this.clock + (r.completed ? 1.3 : 1.9);
       if (r.completed) this.audio.beep(1320, 0.25, 0.1);
@@ -1097,26 +1336,32 @@ class Game {
           break;
         }
         case 'tagged':
+          this.recorder?.note('marked', e.id);
           this.audio.beep(1568, 0.1, 0.1);
           break;
         case 'checkpoint':
+          this.recorder?.note('checkpoint', e.index);
           this.audio.beep(1320, 0.06, 0.08);
           break;
         case 'delivered':
+          this.recorder?.note('delivered', e.index);
           this.audio.beep(1175, 0.14, 0.1);
           break;
         case 'score':
           this.say(`+${e.points}  ${e.text}`, 'good', 1.8);
           break;
         case 'spotted':
+          this.recorder?.note('spotted');
           this.say('A sentry has you. Get behind something', 'warn', 3);
           this.audio.beep(440, 0.25, 0.12);
           break;
         case 'stage':
+          this.recorder?.note('stage', e.index);
           this.say(mission.hud.objectiveText, 'info', 3);
           this.audio.beep(988, 0.1, 0.1);
           break;
         case 'droneLost':
+          this.recorder?.note('lost', e.reason);
           this.lostAt = this.clock;
           // A drone that is destroyed or jammed sends no more picture.
           this.feedLost = e.reason === 'strike' || e.reason === 'shotDown' || e.reason === 'jammed';
@@ -1461,7 +1706,52 @@ class Game {
     q.armed = true;
     q.motorOmega.fill(Math.sqrt((q.params.mass * 9.80665) / 4 / (q.params.maxThrust / q.params.maxOmega ** 2)));
     q.fc.engageAirmode();
+    // A quad moved by hand: the recording still shows what happened, but cannot be flown again from its controls.
+    this.recorder?.markInexact();
     this.history.reset(q.pos, q.quat);
+  }
+
+  /** The recording of the current flight, in numbers (used by the browser checks). */
+  get debugRun(): unknown {
+    const rec = this.recorder;
+    if (!rec) return null;
+    const run = rec.snapshot();
+    return {
+      header: run.header,
+      controls: run.controls.count,
+      states: run.state.count,
+      events: run.events,
+      bytes: encodeRun(run).byteLength,
+    };
+  }
+
+  /**
+   * Fly the current recording again from its controls, in this world, and report how far the result is
+   * from the quad as it is now. 0 means the recording captured everything that drove the flight.
+   */
+  get debugReflyError(): number | null {
+    const rec = this.recorder;
+    if (!rec) return null;
+    const run = rec.snapshot();
+    if (run.header.inexact) return null;
+    const again = refly(run, this.world, this.quad.params);
+    const q = this.quad;
+    return Math.max(
+      Math.abs(again.pos.x - q.pos.x),
+      Math.abs(again.pos.y - q.pos.y),
+      Math.abs(again.pos.z - q.pos.z),
+      Math.abs(again.vel.x - q.vel.x),
+      Math.abs(again.vel.y - q.vel.y),
+      Math.abs(again.vel.z - q.vel.z),
+      Math.abs(again.quat.w - q.quat.w),
+      Math.abs(again.battery.usedMah - q.battery.usedMah),
+      again.armed === q.armed && again.crashed === q.crashed ? 0 : 1,
+    );
+  }
+
+  get debugReplay(): unknown {
+    const r = this.replay;
+    return r ? { time: r.time, playing: r.playing, speed: r.speed, view: r.view, duration: runSeconds(r.run), x: this.replaySample.x, y: this.replaySample.y, z: this.replaySample.z } : null;
   }
 
   get debugMission(): unknown {

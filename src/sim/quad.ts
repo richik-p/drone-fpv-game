@@ -246,6 +246,12 @@ export class Quad {
     this.armed = false;
   }
 
+  /** Arm without the checks: for flying a recorded run again, where arming is a recorded fact. Does what `arm` does once it has agreed. */
+  forceArm(): void {
+    this.armed = true;
+    this.fc.reset();
+  }
+
   step(dt: number, sticks: Sticks, world: SimWorld): void {
     const p = this.params;
     const q = this.quat;

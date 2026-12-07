@@ -132,6 +132,15 @@ The owner's words: "have missions for game progression and also make some of the
 
 Asked for and not done: a pass on how the trees themselves are drawn. "Better rendering" in general has no acceptance test; R-49 and the effects of R-46 to R-48 are what was done under it.
 
+### Flight recording and replay (requested 2026-12-07; plan in `telemetry-plan.md`)
+
+| ID | Requirement | Accepted when |
+| --- | --- | --- |
+| R-50 | Every flight is recorded: the controls exactly as flown, the state 50 times a second, and what was done to the quad from outside (put on the pad, armed, disarmed), with what was flown, on which settings and with what result | Tests of the file format (written and read back bit for bit; refuses a wrong or cut file) |
+| R-51 | A recorded flight flown again from its controls is the same flight, exactly | Tests in rate mode and Easy, at 30, 60 and 144 frames a second, in wind, on both airframes, through a crash and a fresh drone, a disarm in the air, and trees on the real map: every number of the final state equal. A browser run against a live keyboard flight: difference 0 |
+| R-52 | The pilot can watch the flight just flown: from the after-action screens and the pause menu, with a time bar, speeds from a quarter to four times, first or third person, and their own sticks shown | `tools/replay-test.cjs` |
+| R-53 | The pilot can save the recording to a file | The browser run saves it, unpacks it and finds the same run id |
+
 ### Content limits
 
 These are requirements too, and they apply to every later change.

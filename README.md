@@ -177,6 +177,9 @@ so use it when you are practising for a real quad.
 - **Settings to match your quad:** rates (paste the output of `diff` from the
   Betaflight CLI to import them), throttle limit and throttle curve, camera
   tilt, field of view, lens curve, and an optional video-link delay.
+- **Replay:** watch the flight you just flew, from the after-action screen or
+  the pause menu: time bar, slow motion, first or third person, your own
+  sticks on screen. **Save to a file** keeps the recording.
 - **Ghosts:** your best run of each lesson is saved and flown alongside you.
 - **Before your first real pack:** a checklist for the things a simulator
   cannot teach (in Flight school).
@@ -187,7 +190,7 @@ Progress and settings are kept in the browser's local storage on your device.
 
 Checked here:
 
-- 334 automated tests (`npm test`): rate curves, step response, hover point,
+- 348 automated tests (`npm test`): rate curves, step response, hover point,
   top speed, battery endurance, prop wash, ground effect, wind, crash rules,
   frame-rate independence, stick directions, controller mapping, rates import,
   every scoring metric, gate logic, trick detection, progress, a scripted
@@ -196,13 +199,16 @@ Checked here:
   or reached, a quad fits through every tunnel, indoor targets cannot be seen
   or hit through a wall), the Easy assist (hover, climb, landing with and
   without speed, rising ground, the lake, a roof, wind, a sagging battery),
-  the tutorial's coach, and the water and tree rules.
+  the tutorial's coach, the water and tree rules, and flight recording (the
+  file format, and that a recording flown again from its controls is the same
+  flight to the last digit).
 - Browser runs in headless Chromium with software rendering: the tutorial from
   the pad to the landing with every instruction checked, the Easy assist flown
   with real key presses, every menu screen, the whole lesson flow, controller
   setup and a flight with a simulated radio, the campaign (a strike and a
-  sentry shoot-down), and pictures of a splash, a tree hit, a ground crash and
-  a wall hit. See `tools/`.
+  sentry shoot-down), pictures of a splash, a tree hit, a ground crash and
+  a wall hit, and a recorded flight checked against the live one, replayed
+  and saved to a file. See `tools/`.
 - The owner has heard the motor sound and the original effects on their own
   machine and found them good.
 
@@ -237,11 +243,13 @@ Not checked:
 | `specs/requirements.md` | What the game must do, with acceptance checks |
 | `specs/design.md` | Architecture, flight model, decisions and their reasons |
 | `specs/tasks.md` | Task list with status and a log |
+| `specs/telemetry-plan.md` | Plan for usernames, stored flight data and a leaderboard, with the owner's decisions |
 | `reports/` | Research report on FPV training simulator design |
 | `research_notes/` | The notes behind the report, with what could be verified |
 | `src/sim/` | Flight model: rates, controller (with height hold), motors, aerodynamics, battery, contacts, water and foliage; the map and its war-zone generator |
 | `src/game/` | Campaign: mission engine, the operations, the tutorial's coach, ranks, settings |
 | `src/training/` | Lessons, session logic, metrics, tricks, ghosts, progress |
+| `src/telemetry/` | Flight recording: the run format, the recorder, flying a run again from its controls |
 | `src/input/` | Gamepad API, mapping wizard, keyboard |
 | `src/render/` | three.js scene: terrain and water, trees, grass, sky, effects, FPV lens |
 | `src/audio/` | Motor sound from rotor speeds; impact sounds |
@@ -276,6 +284,10 @@ node tools/radio-test.cjs shots
 
 ```bash
 node tools/keyboard-test.cjs shots
+```
+
+```bash
+node tools/replay-test.cjs shots
 ```
 
 ```bash

@@ -1,0 +1,126 @@
+/* Replay: the scene fills the window; the controls sit along the bottom. */
+.screen.replay {
+  position: absolute;
+  inset: 0;
+  display: block;
+  padding: 0;
+  background: none;
+  pointer-events: none;
+  overflow: hidden;
+}
+
+.replay .rp-head {
+  position: absolute;
+  left: clamp(14px, 3vw, 40px);
+  top: clamp(12px, 3vh, 28px);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 10px 14px;
+  background: rgba(9, 14, 19, 0.78);
+  border: 1px solid var(--line);
+  border-left: 3px solid var(--signal);
+  border-radius: 6px;
+  max-width: min(460px, 70vw);
+}
+
+.replay .rp-head b {
+  font-size: 18px;
+}
+
+.replay .rp-sub {
+  font-size: 13px;
+  color: var(--ink-dim);
+}
+
+.replay .rp-data {
+  position: absolute;
+  right: clamp(14px, 3vw, 40px);
+  top: clamp(12px, 3vh, 28px);
+  font-family: var(--font-data);
+  font-size: clamp(13px, 1.5vw, 19px);
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  line-height: 1.3;
+  color: #fff;
+  white-space: pre;
+  text-align: right;
+  text-shadow:
+    0 0 3px #000,
+    0 1px 2px #000;
+}
+
+.replay .rp-sticks {
+  position: absolute;
+  left: 50%;
+  bottom: 136px;
+  transform: translateX(-50%);
+  display: flex;
+  gap: 30vw;
+  opacity: 0.9;
+}
+
+.replay .rp-panel {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px clamp(14px, 3vw, 40px) 16px;
+  background: linear-gradient(to top, rgba(7, 11, 15, 0.94), rgba(7, 11, 15, 0.82));
+  border-top: 1px solid var(--line);
+  pointer-events: auto;
+}
+
+.replay .rp-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.replay .rp-play {
+  min-width: 132px;
+}
+
+.replay .rp-time {
+  font-family: var(--font-data);
+  font-size: 15px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  white-space: nowrap;
+}
+
+.replay .rp-bar {
+  flex: 1 1 220px;
+  min-width: 160px;
+  accent-color: var(--signal);
+  height: 22px;
+}
+
+.replay .rp-speed {
+  flex: none;
+}
+
+.replay .rp-speed .tab {
+  padding: 6px 10px;
+  font-family: var(--font-data);
+  font-size: 13px;
+}
+
+.replay .rp-gap {
+  flex: 1;
+}
+
+.replay .rp-saved {
+  font-size: 13px;
+  color: var(--ink-dim);
+}
+
+@media (max-width: 720px) {
+  .replay .rp-sticks {
+    display: none;
+  }
+}

@@ -107,6 +107,16 @@ Last updated: 2026-12-07
 | [ ] | T-57 | A pass on how trees are drawn | R-20 | Not started. Asked for under "better rendering"; interaction was done first |
 | [~] | T-58 | Play-testing of the tutorial, the Easy assist and the three new operations by hand | all | **Not done.** Rates, landing help, star thresholds and sentry ranges are first guesses |
 
+## Milestone 9 — Flight recording, accounts and telemetry (requested 2026-12-07)
+
+Plan and the owner's decisions: `telemetry-plan.md`.
+
+| | ID | Task | Serves | Done when |
+| --- | --- | --- | --- | --- |
+| [x] | T-59 | Phase 0: recorder for every flight, run file format, exact re-fly, replay screen, save to a file | R-50 to R-53 | 14 tests; `tools/replay-test.cjs` passes |
+| [ ] | T-60 | Phase 1: username, upload to the lab's database, public leaderboard | plan | Waiting on: the SQL script being run in the owner's Supabase project, and network access from this session to test against it |
+| [ ] | T-61 | Phase 3: export for training (flying only, no strike stages), re-fly check, data sheet | plan | After real uploads exist |
+
 ## Log
 
 - 2026-12-06 — Specs written. Scaffold, rate curves, presets, battery model in place. Controller written, awaiting step-response tests. Research running.
@@ -140,3 +150,4 @@ Last updated: 2026-12-07
 - 2026-12-07 — Work split four ways: the Easy assist, the tutorial coach and all merging in the main checkout; missions, menus, and crash/water/trees each by a second worker in its own git worktree, to written file ownership. Merges: missions clean; menus two small conflicts in the briefing header; crash work clean. One test broke at each merge and was a real question each time (does the operation after a tutorial start open; do assists pay a bonus or a penalty; does the water give a ground cushion).
 - 2026-12-07 — Shipped in four deploys so the owner could fly sooner: Easy assist; tutorial and missions; menus; crashes, water and trees. 334 tests pass.
 - 2026-12-07 — Reported by the workers and not fixed: the tree-drawing pass was not started (T-57); tree shake and sparks were not seen in a still picture; the new sounds have not been heard by anyone; the water's extra cost is the same on every quality level; `keyboard-test.cjs` and `radio-test.cjs` were changed for the new settings and not re-run.
+- 2026-12-07 — Owner asked for name-only accounts and stored telemetry as data for drone-training research, and asked for a plan first. Plan written; owner answered (flying from state and how people learn; ethics and consent handled by their lab; public leaderboard; username only). Phase 0 built the same day: recording, exact re-fly, replay, save to file. Measured file size is about three times the plan's estimate (see the plan, 9a).

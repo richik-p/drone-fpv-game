@@ -645,7 +645,7 @@ export function missionDebriefScreen(
   totalScore: number,
   next: MissionDef | null,
   nextOpen: boolean,
-  a: { again(): void; next(): void; menu(): void },
+  a: { again(): void; next(): void; menu(): void; replay?(): void },
 ): HTMLElement {
   const rank = rankFor(totalScore);
   const promoted = rank.name !== rankBefore;
@@ -688,6 +688,7 @@ export function missionDebriefScreen(
         { class: 'actions' },
         canAdvance ? btn(`Next: ${next.title}`, a.next, { primary: true }) : null,
         btn(r.completed ? 'Fly it again' : 'Try again', a.again, { primary: !canAdvance, small: 'Enter' }),
+        a.replay ? btn('Watch replay', a.replay) : null,
         btn('Operations', a.menu, { quiet: true, small: 'Esc' }),
       ),
     ),
@@ -768,7 +769,7 @@ export function briefingScreen(l: LessonDef, p: LessonProgress, controller: Cont
 export function pauseScreen(
   title: string,
   kind: 'lesson' | 'mission' | 'training' | 'free',
-  a: { resume(): void; restart(): void; settings(): void; setup(): void; info(): void; quit(): void },
+  a: { resume(): void; restart(): void; settings(): void; setup(): void; info(): void; quit(): void; replay?(): void },
 ): HTMLElement {
   const restart = kind === 'lesson' ? 'Restart lesson' : kind === 'mission' ? 'Restart operation' : kind === 'training' ? 'Restart training' : 'Back to the pad';
   const quit = kind === 'lesson' ? 'Leave lesson' : kind === 'mission' ? 'Call off the operation' : kind === 'training' ? 'Leave training' : 'Back to the menu';
@@ -784,6 +785,7 @@ export function pauseScreen(
         { class: 'nav' },
         btn('Resume', a.resume, { primary: true, small: 'Esc' }),
         btn(restart, a.restart, { small: 'R' }),
+        a.replay ? btn('Watch replay', a.replay, { small: 'so far' }) : null,
         btn('Settings', a.settings),
         btn('Controller setup', a.setup),
         btn('How it works', a.info),
@@ -801,7 +803,7 @@ export function debriefScreen(
   l: LessonDef,
   next: LessonDef | null,
   nextOpen: boolean,
-  a: { again(): void; next(): void; menu(): void },
+  a: { again(): void; next(): void; menu(): void; replay?(): void },
 ): HTMLElement {
   const rows = r.metrics.map((m) =>
     h(
@@ -860,6 +862,7 @@ export function debriefScreen(
         { class: 'actions' },
         canAdvance ? btn(`Next: ${next.title}`, a.next, { primary: true }) : null,
         btn('Fly it again', a.again, { primary: !canAdvance, small: 'Enter' }),
+        a.replay ? btn('Watch replay', a.replay) : null,
         btn('Flight school', a.menu, { quiet: true, small: 'Esc' }),
       ),
       next !== null && !nextOpen ? h('p', { class: 'label' }, `Earn ${next.unlock} here to open "${next.title}".`) : null,

@@ -1,9 +1,35 @@
 # Plan: pilot accounts, flight telemetry and replay
 
-Status: **proposal. Nothing here is built.** Requested by the owner on
-2026-12-07: name-only accounts, a store of each player's control inputs, replay
-of a run for the player, and the same data kept "for ourselves" as input for
-drone-training work later.
+Status: **phase 0 built and shipped (2026-12-07). Phase 1 started: the owner
+has created a Supabase project.**
+Requested by the owner on 2026-12-07: name-only accounts, a store of each
+player's control inputs, replay of a run for the player, and the same data
+kept "for ourselves" as input for drone-training work later.
+
+## Decisions (owner, 2026-12-07)
+
+| Question | Answer | What follows |
+| --- | --- | --- |
+| What is the data for? | Learning to fly from state, and studying how people learn | Record state and controls, not pictures. Every run carries the pilot, the task, the attempt number and the result, so a pilot's progress over time can be read off |
+| Ethics review | Done by the owner's lab; not this project's concern | No ethics text in the game |
+| Consent | Handled by the lab where people are recruited | No consent screens. Section 7 is reduced to the one thing the game itself still owes a visitor: see "Notice" below |
+| Leaderboard | Public | Username, operation, score, time and assist are readable by anyone |
+| Account | A username and nothing else | The username *is* the account: typing it on any device continues that pilot. No password, so anyone who knows a username can fly under it. Accepted for a recruited group; a PIN can be added if the game is opened wider |
+| Recovery codes | Not wanted | None |
+
+**Notice.** The site is public, so people who were never recruited will find
+it. Only someone who has entered a username is recorded, and the box where it
+is entered says in one line that flights are then recorded for the study.
+Nobody is recorded silently.
+
+**Raw recordings are private to the lab.** Browsers may add a recording; they
+may not read or list recordings. Only the leaderboard is public.
+
+**No self-service delete.** Without a password the game cannot tell who is
+asking. Removal is on request to the lab.
+
+Still open: whether usernames are chosen freely or handed out as codes by the
+lab (codes are cleaner on a public leaderboard).
 
 ## 1. What is being asked, in the game's terms
 
@@ -64,6 +90,9 @@ itself as a store (no safe way for players' browsers to write to it).
 
 ## 4. Identity with only a name
 
+*Superseded in part by the decisions above: the username is the account, with
+no browser-bound identity and no recovery code. Kept for the reasoning.*
+
 - On first upload the game signs the browser in anonymously: a random id and
   a secret that stay in that browser. The player picks a call-sign.
 - No email and no password means **the account lives in that browser**.
@@ -113,6 +142,10 @@ them.
   engine for the offline tools.
 
 ## 7. Consent and privacy: needed before the first upload
+
+*Superseded by the decisions above: consent and ethics are the lab's, outside
+the game. What remains in the game is the one-line notice. Kept as a checklist
+for the lab.*
 
 This is collecting data from people, so it has to be asked for, not assumed.
 
@@ -167,6 +200,35 @@ Strike runs are still recorded for the player's own replay and score.
 - Every change to the flight model bumps a version, so old and new runs are
   never mixed unknowingly.
 
+## 9a. Phase 0 as built
+
+- Every flight is recorded: lessons, operations and free flight
+  (`src/telemetry/`). Controls are kept exactly as the simulation received
+  them; to make that possible the game now rounds the sticks to 32 bits and
+  the input rate to whole hertz before the simulation sees them.
+- Things done to the quad from outside the simulation are events: put on the
+  pad (with the battery state), armed, disarmed. With those and the controls,
+  `refly()` reproduces a flight **bit for bit**: tests cover rate mode and
+  Easy, 30 to 144 frames a second, wind, both airframes, a crash and a fresh
+  drone, a disarm in the air, and a flight through trees on the real map. A
+  browser run checks the same against a live flight flown with real keys,
+  through a crash and a respawn: difference 0.
+- A run whose settings were changed mid-flight, or that a test hook moved, is
+  marked `inexact`: its state track is still what happened, but it is not
+  expected to re-fly.
+- Replay from the after-action screens and from the pause menu, with a time
+  bar, 0.25x to 4x, first or third person, the pilot's sticks, and "Save to a
+  file" (the same bytes an upload will send, gzipped).
+- **Measured size:** 39 bytes of state 50 times a second plus 22 bytes per
+  control change. A keyboard flight came to 2.7 kB a second raw and 1.7 kB a
+  second gzipped, so about 0.3 MB for three minutes: **three times the
+  estimate in section 5**, because 32-bit positions do not compress well. At
+  that size 1 GB holds about 3 000 three-minute runs. Storing differences
+  between samples before compressing would bring it down a good deal; left
+  for a later format version, when the volume is known.
+- Not done in phase 0: keeping past runs in the browser (only the flight just
+  flown can be replayed), and replaying a run on a build with a different map.
+
 ## 10. Phases
 
 | Phase | What | Needs from the owner | Done when |
@@ -179,6 +241,11 @@ Strike runs are still recorded for the player's own replay and score.
 Phase 0 can start at once. Phases 1 to 3 wait on the answers below.
 
 ## 11. Needed from the owner
+
+*Answered on 2026-12-07 except the backend. What is still needed: a Supabase
+project (its URL and its public key), one SQL script run in its SQL editor,
+one approval so the session can reach it for testing, and whether usernames
+are free choice or lab-issued codes.*
 
 1. **What the data is for.** Which model or study: flying from state, flying
    from pictures, how people learn? It decides what must be recorded.
