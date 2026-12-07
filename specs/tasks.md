@@ -86,6 +86,12 @@ Last updated: 2026-12-07
 | --- | --- | --- | --- | --- |
 | [~] | T-47 | Deploy to GitHub Pages from `main` | R-26 | Workflow added and pushed. **Waiting on the owner:** Pages has to be switched on in the repository settings (source: GitHub Actions); this session is not allowed to change repository settings. Not yet seen live |
 
+## Milestone 7 — Third-person view (requested 2026-12-07)
+
+| | ID | Task | Serves | Done when |
+| --- | --- | --- | --- | --- |
+| [x] | T-48 | Third-person camera behind the drone, with an aim mark, a View setting, and a View choice on briefings and in Free flight | R-38 | Seen in the browser: flight, a turn, a wall behind the drone; briefing buttons stay on screen at 1280x720 and 1100x560 |
+
 ## Log
 
 - 2026-12-06 — Specs written. Scaffold, rate curves, presets, battery model in place. Controller written, awaiting step-response tests. Research running.
@@ -111,3 +117,4 @@ Last updated: 2026-12-07
 - 2026-12-07 — Campaign wired into the game and checked in the browser. 244 tests pass. Not play-tested by hand (T-46).
 
 - 2026-12-07 — `main` created at the owner's request and holds the whole game. A GitHub Pages deploy workflow was added. Action versions were taken from the tags that exist today (checkout v7, setup-node v7, configure-pages v6, upload-pages-artifact v5, deploy-pages v5), not from memory.
+- 2026-12-07 — Third-person view added at the owner's request (R-38, D-25). Adding the View choice to the briefing pushed the Launch button off a 720-pixel-high window; the buttons of every card are now pinned to the bottom of the card. First run of the Pages workflow on GitHub: install, 245 tests and the build passed; the deploy step failed because Pages is not switched on yet (T-47).

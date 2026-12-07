@@ -103,6 +103,7 @@ Each requirement lists its acceptance check. IDs are stable.
 | R-35 | Score, one to three stars, a rank that rises with total score, and a choice of flight assist with a score multiplier | Tested; shown on the after-action screen |
 | R-36 | Explosions, fire, smoke, sound and loss of picture when a drone is destroyed | Seen in the browser run |
 | R-37 | Everything a mission places stands on clear, dry ground and can be reached | A test checks every target, marker, drop, post and mast of every operation against the map's colliders |
+| R-38 | A third-person view that follows behind the drone so the drone is on screen, with a mark where the drone's own camera points (that is what marks a target). Chosen in Settings, on a mission briefing, in Free flight, or with C in flight, and remembered | Seen in the browser run: flight, a banked turn, and a wall right behind the drone (the camera stays outside the wall) |
 
 ### Content limits
 

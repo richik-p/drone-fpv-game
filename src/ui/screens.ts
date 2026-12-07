@@ -226,7 +226,8 @@ export function missionBriefingScreen(
   assist: Assist,
   controller: ControllerStatus,
   drawMap: (canvas: HTMLCanvasElement) => void,
-  a: { fly(): void; back(): void; setup(): void; assist(v: Assist): void },
+  view: 'fpv' | 'chase',
+  a: { fly(): void; back(): void; setup(): void; assist(v: Assist): void; view(v: 'fpv' | 'chase'): void },
 ): HTMLElement {
   const canvas = h('canvas', { class: 'opmap', 'aria-label': 'Map of the operation' });
   // Draw once it has a size.
@@ -269,6 +270,32 @@ export function missionBriefingScreen(
     assistNote.textContent = `${ASSIST_INFO[current].blurb} Score multiplier x${ASSIST_INFO[current].multiplier}.`;
   };
   drawAssist(assist);
+  const viewRow = h('div', { class: 'seg', role: 'radiogroup', 'aria-label': 'View' });
+  const drawView = (current: 'fpv' | 'chase'): void => {
+    clear(viewRow);
+    for (const [key, label] of [
+      ['fpv', 'First person (FPV)'],
+      ['chase', 'Third person'],
+    ] as const) {
+      viewRow.append(
+        h(
+          'button',
+          {
+            class: `tab${key === current ? ' on' : ''}`,
+            type: 'button',
+            role: 'radio',
+            'aria-checked': key === current,
+            onclick: () => {
+              a.view(key);
+              drawView(key);
+            },
+          },
+          label,
+        ),
+      );
+    }
+  };
+  drawView(view);
   return h(
     'div',
     { class: 'screen centered' },
@@ -285,6 +312,8 @@ export function missionBriefingScreen(
           h('h3', null, 'Orders'),
           h('ol', null, ...def.briefing.map((b) => h('li', null, b))),
           h('p', { class: 'note plain' }, facts.join('. '), '.'),
+          h('h3', { style: 'margin-top:6px' }, 'View'),
+          viewRow,
         ),
         h(
           'div',
@@ -726,7 +755,20 @@ export function settingsScreen(settings: Settings, a: { changed(): void; close()
           h(
             'fieldset',
             null,
-            h('legend', null, 'FPV camera'),
+            h('legend', null, 'Camera'),
+            selectField(
+              'View',
+              'First person is through the drone\'s camera, as FPV is flown. Third person follows behind so you can see the drone. C switches in flight.',
+              [
+                ['fpv', 'First person (FPV)'],
+                ['chase', 'Third person'],
+              ],
+              settings.camera,
+              (v) => {
+                settings.camera = v === 'chase' ? 'chase' : 'fpv';
+                ch();
+              },
+            ),
             rangeField('Camera tilt', 'Start at 10 to 15 degrees. More tilt means you must fly faster to see where you are going.', 0, 60, 1, settings.cameraTilt, (v) => `${v} deg`, (v) => {
               settings.cameraTilt = v;
               ch();
@@ -854,6 +896,19 @@ export function freeFlightScreen(settings: Settings, a: { changed(): void; fly()
           'fieldset',
           null,
           h('legend', null, 'Conditions'),
+          selectField(
+            'View',
+            'First person is through the drone\'s camera, as FPV is flown. Third person follows behind so you can see the drone. C switches in flight.',
+            [
+              ['fpv', 'First person (FPV)'],
+              ['chase', 'Third person'],
+            ],
+            settings.camera,
+            (v) => {
+              settings.camera = v === 'chase' ? 'chase' : 'fpv';
+              ch();
+            },
+          ),
           selectField(
             'Start at',
             'The field is open and safe. The others put you straight into the ruins.',

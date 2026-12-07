@@ -92,12 +92,20 @@ The keyboard is only good for a look around.
 | X | Throttle to zero |
 | Enter | Arm / disarm |
 | R | Reset to the pad (restarts a lesson) |
-| C | Camera: FPV, chase, line of sight |
+| C | View: first person (FPV), third person, from the ground |
 | Esc or P | Pause |
 | F | Full screen |
 
 Arming follows Betaflight's rules: the throttle must be at the bottom and the
 quad level, and an arm switch that is already on must be switched off first.
+
+**Third person.** Press C in flight, or pick **View** in Settings, in Free
+flight or on a mission briefing, to fly from behind the drone and see it. The
+ring on screen shows where the drone's own camera points; that is what marks a
+target. The choice is remembered. First person is what a real FPV pilot sees,
+so use it when you are practising for a real quad.
+
+![Third person: the drone seen from behind, with the aim ring](docs/third-person.png)
 
 ## What is in it
 

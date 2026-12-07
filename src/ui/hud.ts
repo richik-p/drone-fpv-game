@@ -11,6 +11,11 @@ import { clock, h, lapClock, TextCell } from './dom';
 
 export interface HudFrame {
   fpv: boolean;
+  /**
+   * Where the drone's own camera is pointing, in CSS pixels, when the view is
+   * not through that camera (third person). Null hides the reticle there.
+   */
+  aim: { x: number; y: number } | null;
   /** Centre warning line: DISARMED, an arming refusal, LOW BATTERY and so on. Empty for none. */
   status: string;
   statusKind: 'info' | 'warn' | 'bad';
@@ -76,6 +81,7 @@ export class Hud {
   private lastBatteryKind = '';
   private lastToastKind = '';
   private lastBar = -1;
+  private aimAt = '';
   private readonly ops: HTMLElement;
   private readonly opsScore: TextCell;
   private readonly opsDrones: TextCell;
@@ -201,7 +207,25 @@ export class Hud {
     this.bl.set(`THR ${String(Math.round(f.throttle * 100)).padStart(3, ' ')}%\nALT ${f.altitude.toFixed(1).padStart(5, ' ')}m`);
     this.bc.set(`${clock(f.timer)}\n${f.modeText}`);
     this.br.set(`${String(Math.round(f.speed * 3.6)).padStart(3, ' ')} km/h`);
-    this.crosshair.hidden = !f.fpv;
+    // In first person the reticle is the middle of the picture. In third person it
+    // rides wherever the drone's camera points, which is what marks a target.
+    this.crosshair.hidden = !f.fpv && f.aim === null;
+    if (f.fpv) {
+      if (this.aimAt !== '') {
+        this.aimAt = '';
+        this.crosshair.style.left = '';
+        this.crosshair.style.top = '';
+        this.crosshair.classList.remove('aim');
+      }
+    } else if (f.aim) {
+      const key = `${Math.round(f.aim.x)},${Math.round(f.aim.y)}`;
+      if (key !== this.aimAt) {
+        this.aimAt = key;
+        this.crosshair.style.left = `${f.aim.x.toFixed(1)}px`;
+        this.crosshair.style.top = `${f.aim.y.toFixed(1)}px`;
+        this.crosshair.classList.add('aim');
+      }
+    }
 
     // Training task
     const t = f.task;

@@ -79,6 +79,7 @@ const tmpV = new THREE.Vector3();
 const tmpQ = new THREE.Quaternion();
 const tmpE = new THREE.Euler();
 const X_AXIS = new THREE.Vector3(1, 0, 0);
+const HIT = { depth: 0, nx: 0, ny: 0, nz: 0 };
 const NO_COURSE: CourseState = { activeGate: -1, nextGate: -1, activeZone: -1, activePad: -1, inZone: false };
 
 export class GameView {
@@ -104,8 +105,10 @@ export class GameView {
   private quality: Quality = QUALITY.high;
   private width = 1280;
   private height = 720;
-  private readonly chasePos = new THREE.Vector3();
+  private chaseYaw = 0;
+  private chaseDist = 0.85;
   private chaseReady = false;
+  private readonly lastPos = new THREE.Vector3();
   private readonly pilot = new THREE.Vector3(0, 1.7, 6);
 
   constructor(canvas: HTMLCanvasElement, world: World, scenery: Scenery, params: QuadParams, quality: QualityName) {
@@ -236,7 +239,7 @@ export class GameView {
     if (this.mode === 'fpv') {
       this.lens = lensModel(this.settings.fov, this.settings.fisheye, aspect);
     } else {
-      const vfov = this.mode === 'chase' ? 62 : 36;
+      const vfov = this.mode === 'chase' ? 66 : 36;
       const fovH = (2 * Math.atan(Math.tan((vfov * Math.PI) / 360) * aspect) * 180) / Math.PI;
       this.lens = lensModel(fovH, 0, aspect);
     }
@@ -276,18 +279,45 @@ export class GameView {
         cam.quaternion.multiply(tmpQ.setFromEuler(tmpE));
       }
     } else if (this.mode === 'chase') {
-      // Follow behind along the quad's heading only, so rolls do not spin the world.
+      // Third person: close behind and a little above, turning with the quad's
+      // heading only, so rolls and flips do not spin the world. The quad sits in
+      // the lower part of the picture and the view looks where it is going.
       tmpE.setFromQuaternion(f.quat, 'YXZ');
       const yaw = tmpE.y;
-      tmpV.set(Math.sin(yaw) * 2.6, 0.85, Math.cos(yaw) * 2.6).add(f.pos);
+      const speed = f.dt > 1e-4 && this.chaseReady ? Math.min(60, this.lastPos.distanceTo(f.pos) / f.dt) : 0;
+      this.lastPos.copy(f.pos);
       if (!this.chaseReady) {
-        this.chasePos.copy(tmpV);
+        this.chaseYaw = yaw;
+        this.chaseDist = 0.85;
         this.chaseReady = true;
       } else {
-        this.chasePos.lerp(tmpV, 1 - Math.exp(-f.dt * 7));
+        let d = yaw - this.chaseYaw;
+        d -= Math.round(d / (Math.PI * 2)) * Math.PI * 2;
+        this.chaseYaw += d * (1 - Math.exp(-f.dt * 9));
+        // Drop back a little with speed.
+        this.chaseDist += (0.85 + Math.min(0.9, speed * 0.035) - this.chaseDist) * (1 - Math.exp(-f.dt * 3));
       }
-      cam.position.copy(this.chasePos);
-      cam.lookAt(tmpV.copy(f.pos).setY(f.pos.y + 0.15));
+      const sy = Math.sin(this.chaseYaw);
+      const cy = Math.cos(this.chaseYaw);
+      const ox = sy * this.chaseDist;
+      const oy = 0.3;
+      const oz = cy * this.chaseDist;
+      // Come in closer rather than look through a wall or the ground.
+      let clear = 1;
+      for (let i = 1; i <= 8; i++) {
+        const t = i / 8;
+        const x = f.pos.x + ox * t;
+        const y = f.pos.y + oy * t;
+        const z = f.pos.z + oz * t;
+        if (y < this.world.heightAt(x, z) + 0.12 || this.world.collide(x, y, z, 0.12, HIT)) {
+          clear = Math.max(0.15, (i - 1) / 8);
+          break;
+        }
+      }
+      cam.position.set(f.pos.x + ox * clear, f.pos.y + oy * clear, f.pos.z + oz * clear);
+      const floor = this.world.heightAt(cam.position.x, cam.position.z) + 0.2;
+      if (cam.position.y < floor) cam.position.y = floor;
+      cam.lookAt(tmpV.set(f.pos.x - sy * 9, f.pos.y + 0.35, f.pos.z - cy * 9));
     } else {
       cam.position.copy(this.pilot);
       cam.lookAt(f.pos);

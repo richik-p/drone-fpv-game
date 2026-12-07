@@ -24,6 +24,8 @@ export interface Settings {
   volume: number;
   sound: boolean;
   showSticks: boolean;
+  /** The view flights start in: through the drone's camera, or from behind it. */
+  camera: 'fpv' | 'chase';
   /** Extra video delay in the FPV view (ms). See design decision D-13. */
   linkDelay: number;
   /** Free flight only. */
@@ -50,6 +52,7 @@ export const DEFAULT_SETTINGS: Settings = {
   volume: 0.6,
   sound: true,
   showSticks: true,
+  camera: 'fpv',
   linkDelay: 0,
   freeMode: 'acro',
   freeTrainerLimit: 0,
@@ -83,6 +86,7 @@ export function loadSettings(store: Pick<Storage, 'getItem'>): Settings {
     if (!['low', 'medium', 'high'].includes(out.quality)) out.quality = 'medium';
     out.throttleLimit = Math.max(40, Math.min(100, out.throttleLimit));
     if (!['angle', 'limit', 'acro'].includes(out.opsAssist)) out.opsAssist = 'angle';
+    if (out.camera !== 'chase') out.camera = 'fpv';
   } catch {
     /* corrupt or blocked storage: fall back to defaults */
   }

@@ -179,6 +179,8 @@ class Game {
   private readonly attractOmega = [1700, 1700, 1700, 1700];
   private readonly euler = new THREE.Euler();
   private readonly proj = { x: 0, y: 0, visible: false };
+  private readonly aimDir = new THREE.Vector3();
+  private readonly aimPoint = { x: 0, y: 0 };
   private readonly fs: FrameState = {
     pos: new THREE.Vector3(),
     quat: new THREE.Quaternion(),
@@ -196,6 +198,7 @@ class Game {
   };
   private readonly hf: HudFrame = {
     fpv: true,
+    aim: null,
     status: '',
     statusKind: 'info',
     volts: 0,
@@ -338,12 +341,17 @@ class Game {
         this.settings.opsAssist,
         this.controllerStatus(),
         (canvas) => drawMissionMap(canvas, this.scenery, this.world, def),
+        this.settings.camera,
         {
           fly: () => this.startMission(def),
           back: () => this.showMenu(),
           setup: () => this.showSetup('menu'),
           assist: (v) => {
             this.settings.opsAssist = v;
+            saveSettings(this.store, this.settings);
+          },
+          view: (v) => {
+            this.settings.camera = v;
             saveSettings(this.store, this.settings);
           },
         },
@@ -525,6 +533,10 @@ class Game {
       this.view.setSky(s.sky);
     }
     this.view.setCameraSettings({ tilt: s.cameraTilt, fov: s.fov, fisheye: s.fisheye });
+    if (this.flightActive && this.viewMode !== 'los' && this.viewMode !== s.camera) {
+      this.viewMode = s.camera;
+      this.view.setMode(s.camera);
+    }
     this.audio.setVolume(s.volume);
     this.audio.setMuted(!s.sound);
     if (this.flightActive && !this.lessonRates) this.quad.fc.config.rates = s.rates;
@@ -572,8 +584,8 @@ class Game {
     this.occlusion = 0;
     this.lastGood = '';
     this.toast = null;
-    this.viewMode = 'fpv';
-    this.view.setMode('fpv');
+    this.viewMode = this.settings.camera;
+    this.view.setMode(this.viewMode);
     this.state = 'flying';
     this.setScreen(null);
     this.stepper.reset();
@@ -772,7 +784,12 @@ class Game {
   private cycleCamera(): void {
     this.viewMode = this.viewMode === 'fpv' ? 'chase' : this.viewMode === 'chase' ? 'los' : 'fpv';
     this.view.setMode(this.viewMode);
-    this.say(this.viewMode === 'fpv' ? 'FPV camera' : this.viewMode === 'chase' ? 'Chase camera' : 'Line of sight: you are standing behind the pad', 'info', 2);
+    // First and third person are remembered for the next flight; the view from the ground is not.
+    if (this.viewMode !== 'los' && this.settings.camera !== this.viewMode) {
+      this.settings.camera = this.viewMode;
+      saveSettings(this.store, this.settings);
+    }
+    this.say(this.viewMode === 'fpv' ? 'First person (FPV)' : this.viewMode === 'chase' ? 'Third person' : 'From the ground: you are standing behind the launch point', 'info', 2);
   }
 
   private say(text: string, kind: 'good' | 'warn' | 'bad' | 'info', seconds: number): void {
@@ -1095,6 +1112,19 @@ class Game {
     // ----- HUD
     const hf = this.hf;
     hf.fpv = fpv;
+    hf.aim = null;
+    if (this.viewMode === 'chase') {
+      // Where the drone's own camera points, 40 m out: that is what marks a target.
+      const tilt = (this.settings.cameraTilt * Math.PI) / 180;
+      this.aimDir.set(0, Math.sin(tilt), -Math.cos(tilt)).applyQuaternion(fs.quat);
+      const p = this.proj;
+      this.view.project(fs.pos.x + this.aimDir.x * 40, fs.pos.y + this.aimDir.y * 40, fs.pos.z + this.aimDir.z * 40, p);
+      if (p.visible && p.x > 0 && p.x < window.innerWidth && p.y > 0 && p.y < window.innerHeight) {
+        this.aimPoint.x = p.x;
+        this.aimPoint.y = p.y;
+        hf.aim = this.aimPoint;
+      }
+    }
     this.statusLine(inp);
     hf.volts = quad.battery.displayVoltage;
     hf.cellVolts = quad.battery.cellVoltage;

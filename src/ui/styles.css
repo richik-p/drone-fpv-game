@@ -589,6 +589,17 @@ button {
   flex: 0 1 auto;
 }
 
+/* The buttons stay in reach when a card is taller than the window. */
+.card > .actions {
+  position: sticky;
+  bottom: calc(-1 * var(--s5));
+  margin: 0 calc(-1 * var(--s5)) calc(-1 * var(--s5));
+  padding: var(--s3) var(--s5) var(--s5);
+  background: var(--panel-solid);
+  border-top: 1px solid var(--line);
+  border-radius: 0 0 9px 9px;
+}
+
 table.metrics {
   width: 100%;
   border-collapse: collapse;
@@ -958,6 +969,20 @@ input[type='checkbox'] {
     linear-gradient(#fff, #fff) center / 1px 100% no-repeat;
   -webkit-mask: radial-gradient(circle, transparent 3px, #000 3.5px);
   mask: radial-gradient(circle, transparent 3px, #000 3.5px);
+}
+
+/* third person: the reticle marks where the drone's camera points, so make it easier to find */
+.crosshair.aim {
+  width: 30px;
+  height: 30px;
+  margin: -15px 0 0 -15px;
+  opacity: 0.9;
+  border: 2px solid rgba(255, 255, 255, 0.85);
+  border-radius: 50%;
+  background: radial-gradient(circle, #fff 1.5px, transparent 2px);
+  -webkit-mask: none;
+  mask: none;
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.6);
 }
 
 .task {
