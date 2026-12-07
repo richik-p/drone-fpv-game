@@ -48,7 +48,7 @@ interface BtnOpts {
   compact?: boolean;
 }
 
-function btn(label: Child, onClick: () => void, opts: BtnOpts = {}): HTMLButtonElement {
+export function btn(label: Child, onClick: () => void, opts: BtnOpts = {}): HTMLButtonElement {
   return h(
     'button',
     { class: `btn${opts.primary ? ' primary' : ''}${opts.quiet ? ' quiet' : ''}${opts.compact ? ' sm' : ''}`, type: 'button', onclick: onClick, disabled: opts.disabled === true },
@@ -114,6 +114,28 @@ function controllerChip(c: ControllerStatus, onClick: () => void): HTMLElement {
   );
 }
 
+/** Who is flying, and so whether flights are being recorded. Opens the pilot screen. */
+export function pilotChipDetail(pilot: string | null, waiting: number): string {
+  return pilot === null ? 'set a pilot name' : waiting > 0 ? `${pilot} · ${waiting} to send` : pilot;
+}
+
+function pilotChip(pilot: string | null, waiting: number, onClick: () => void): HTMLElement {
+  const detail = pilotChipDetail(pilot, waiting);
+  return h(
+    'button',
+    {
+      class: `chip pilot${pilot === null ? '' : ' ok'}`,
+      type: 'button',
+      onclick: onClick,
+      title: 'Pilot name',
+      'aria-label': pilot === null ? 'Not recording. Set a pilot name' : `Pilot ${pilot}. Flights are recorded. Change the pilot name`,
+    },
+    h('i', { class: 'dot', 'aria-hidden': 'true' }),
+    h('span', null, pilot === null ? 'Not recording' : 'Pilot'),
+    h('small', null, detail),
+  );
+}
+
 function starRow(n: number, big = false): HTMLElement {
   return h('span', { class: `stars${big ? ' big' : ''}`, 'aria-label': `${n} of 3 stars` }, h('b', null, '★'.repeat(n)), '★'.repeat(3 - n));
 }
@@ -153,7 +175,7 @@ export function missionLabel(missions: readonly MissionDef[], def: MissionDef, w
 }
 
 /** Header of a full-page list: Back on the left, what the page is, a count on the right. */
-function pageHead(eyebrow: string, title: string, count: string, back: () => void): HTMLElement {
+export function pageHead(eyebrow: string, title: string, count: string, back: () => void): HTMLElement {
   return h(
     'header',
     { class: 'page-head' },
@@ -172,9 +194,15 @@ export interface TitleModel {
   controller: ControllerStatus;
   /** The first entry of the campaign that is open and not yet completed, or null when all are done. */
   nextMission: MissionDef | null;
+  /** The pilot name flights are recorded under, or null when nothing is recorded. */
+  pilot: string | null;
+  /** Recorded flights not yet sent. */
+  waiting: number;
 }
 
 export interface TitleActions {
+  pilot(): void;
+  leaderboard(): void;
   /** Open the briefing of the next entry (or the operations list when there is none). */
   play(): void;
   operations(): void;
@@ -183,7 +211,6 @@ export interface TitleActions {
   setup(): void;
   settings(): void;
   info(): void;
-  fullscreen(): void;
 }
 
 export function titleScreen(m: TitleModel, a: TitleActions): HTMLElement {
@@ -230,10 +257,10 @@ export function titleScreen(m: TitleModel, a: TitleActions): HTMLElement {
       { class: 'util', 'aria-label': 'More' },
       btn('Controller', a.setup, { compact: true }),
       btn('Settings', a.settings, { compact: true }),
+      btn('Leaderboard', a.leaderboard, { compact: true }),
       btn('How it works', a.info, { compact: true }),
-      btn('Full screen', a.fullscreen, { compact: true, small: 'F' }),
     ),
-    controllerChip(m.controller, a.setup),
+    h('div', { class: 'chips' }, pilotChip(m.pilot, m.waiting, a.pilot), controllerChip(m.controller, a.setup)),
   );
 
   return h('div', { class: 'screen title' }, dock);
@@ -645,7 +672,9 @@ export function missionDebriefScreen(
   totalScore: number,
   next: MissionDef | null,
   nextOpen: boolean,
-  a: { again(): void; next(): void; menu(): void; replay?(): void },
+  a: { again(): void; next(): void; menu(): void; replay?(): void; leaderboard?(): void },
+  /** One line on whether this flight was recorded, and under which name. */
+  recorded = '',
 ): HTMLElement {
   const rank = rankFor(totalScore);
   const promoted = rank.name !== rankBefore;
@@ -683,12 +712,14 @@ export function missionDebriefScreen(
         ? h('p', { class: 'note plain' }, `Two stars at ${def.stars[0]} points, three at ${def.stars[1]}. Lose fewer drones, beat ${def.parTime} seconds, stay unseen, or fly with less assist.`)
         : null,
       promoted ? h('div', { class: 'note' }, h('b', null, 'Promoted. '), `You are now ${rank.name}.`) : rankCard(totalScore),
+      recorded ? h('p', { class: 'label' }, recorded) : null,
       h(
         'div',
         { class: 'actions' },
         canAdvance ? btn(`Next: ${next.title}`, a.next, { primary: true }) : null,
         btn(r.completed ? 'Fly it again' : 'Try again', a.again, { primary: !canAdvance, small: 'Enter' }),
         a.replay ? btn('Watch replay', a.replay) : null,
+        a.leaderboard ? btn('Leaderboard', a.leaderboard) : null,
         btn('Operations', a.menu, { quiet: true, small: 'Esc' }),
       ),
     ),

@@ -1,0 +1,81 @@
+/* Pilot name and leaderboard. */
+.chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.pilot-row {
+  display: flex;
+  gap: var(--s2);
+  flex-wrap: wrap;
+  align-items: stretch;
+}
+
+.pilot-input {
+  flex: 1 1 200px;
+  min-width: 0;
+  padding: 10px 12px;
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid var(--line);
+  border-radius: 3px;
+  color: var(--ink);
+  font-family: var(--font-data);
+  font-size: 18px;
+  letter-spacing: 0.04em;
+}
+
+.pilot-input:focus-visible {
+  outline: 2px solid var(--signal);
+  outline-offset: 1px;
+}
+
+.pilot-status {
+  min-height: 1.4em;
+  color: var(--ok);
+  font-size: 14px;
+}
+
+.pilot-status.bad {
+  color: var(--warn);
+}
+
+.lb-select {
+  align-self: flex-start;
+  min-width: min(360px, 100%);
+  padding: 9px 12px;
+  background: var(--panel-solid);
+  border: 1px solid var(--line);
+  border-radius: 3px;
+  color: var(--ink);
+  font: inherit;
+  font-weight: 600;
+}
+
+.lb-body {
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: var(--s4);
+}
+
+table.lb th {
+  text-align: left;
+  font-family: var(--font-data);
+  font-size: 11px;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--ink-dim);
+  font-weight: 500;
+}
+
+table.lb th.num,
+table.lb td.num {
+  text-align: right;
+  font-family: var(--font-data);
+}
+
+table.lb tr.me td {
+  color: var(--signal);
+  font-weight: 700;
+}

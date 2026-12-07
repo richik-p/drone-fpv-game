@@ -20,6 +20,10 @@ import { TutorialCoach, type CoachState } from './game/tutorial';
 import { RunRecorder } from './telemetry/recorder';
 import { refly } from './telemetry/refly';
 import { blankStateSample, encodeRun, runSeconds, sampleState, sampleSticks, type Run, type RunKind } from './telemetry/run';
+import { BACKEND } from './telemetry/config';
+import { browserCompress, browserFamily, makeQueue, pilotName, Uploader, type RunEnding } from './telemetry/upload';
+import { ASSIST_INFO } from './game/missionTypes';
+import { LeaderboardScreen, pilotScreen } from './ui/pilot';
 import { ReplayScreen } from './ui/replay';
 import { InputManager, type InputFrame } from './input/manager';
 import { GameView, type FrameState, type ViewMode } from './render/view';
@@ -50,6 +54,7 @@ import {
   SetupScreen,
   titleScreen,
   type ControllerStatus,
+  pilotChipDetail,
 } from './ui/screens';
 
 const TICK = 0.001;
@@ -58,6 +63,26 @@ const FREE_SPAWN = { x: 0, z: 40, heading: 0 };
 const CALM: WindConfig = { speed: 0, heading: 0, gust: 0 };
 /** Most the quad will tilt when it levels itself in the self-levelling assist (deg). Easy is gentler. */
 const ANGLE_TILT = 50;
+
+const PILOT_KEY = 'sticktime.pilot';
+
+function loadPilot(store: { getItem(k: string): string | null }): string | null {
+  try {
+    const saved = store.getItem(PILOT_KEY);
+    return saved ? pilotName(saved) : null;
+  } catch {
+    return null;
+  }
+}
+
+function savePilot(store: { setItem(k: string, v: string): void; removeItem(k: string): void }, name: string | null): void {
+  try {
+    if (name) store.setItem(PILOT_KEY, name);
+    else store.removeItem(PILOT_KEY);
+  } catch {
+    /* storage blocked: the name lasts for this visit */
+  }
+}
 
 /** A fresh id for a recorded flight. */
 function newRunId(): string {
@@ -77,7 +102,7 @@ function hoverThrottle(p: QuadParams): number {
   return Math.max(0.05, Math.min(0.9, (command - p.idle) / (1 - p.idle)));
 }
 
-type State = 'menu' | 'ops' | 'school' | 'info' | 'briefing' | 'mbrief' | 'free' | 'flying' | 'paused' | 'debrief' | 'mdebrief' | 'settings' | 'setup' | 'checklist' | 'replay';
+type State = 'menu' | 'ops' | 'school' | 'info' | 'briefing' | 'mbrief' | 'free' | 'flying' | 'paused' | 'debrief' | 'mdebrief' | 'settings' | 'setup' | 'checklist' | 'replay' | 'pilot' | 'leaderboard';
 
 const LOSS_TEXT: Record<DroneLoss, string> = {
   crash: 'Drone lost',
@@ -186,6 +211,14 @@ class Game {
   private easy = false;
   /** Records the current flight: controls, state and events. */
   private recorder: RunRecorder | null = null;
+  /** The name flights are recorded and sent under. Null: nothing is sent anywhere. */
+  private callsign: string | null = loadPilot(this.store);
+  private readonly uploader = new Uploader(BACKEND, makeQueue(), (url, init) => fetch(url, init), browserCompress, browserFamily(navigator.userAgent));
+  /** The current flight has been handed to the uploader. */
+  private runSent = false;
+  /** The flight was driven by a test hook, not a person: it is never sent. */
+  private scripted = false;
+  private leaderboard: { screen: LeaderboardScreen; from: 'menu' | 'mdebrief'; task: string } | null = null;
   /** The sticks as the simulation is given them: rounded to 32 bits, so a recording holds exactly what was flown. */
   private readonly simSticks: Sticks = { roll: 0, pitch: 0, yaw: 0, throttle: 0 };
   /** A recorded flight being played back. */
@@ -326,6 +359,16 @@ class Game {
       this.autoPause();
     });
 
+    // The title screen's pilot chip counts the flights still to be sent; keep it true while it is on screen.
+    this.uploader.onChange = () => {
+      if (this.state !== 'menu' || !this.screen) return;
+      const detail = this.screen.querySelector('.chip.pilot small');
+      if (detail) detail.textContent = pilotChipDetail(this.callsign, this.uploader.status.waiting);
+    };
+    // Flights recorded on an earlier visit and not yet sent.
+    if (this.callsign) void this.uploader.flush();
+    window.addEventListener('online', () => void this.uploader.flush());
+
     this.showMenu();
     requestAnimationFrame((t) => {
       this.last = t;
@@ -376,7 +419,7 @@ class Game {
     const next = this.nextMission();
     this.setScreen(
       titleScreen(
-        { progress: this.progress, campaign: this.campaign, missions: this.missions, controller: c, nextMission: next },
+        { progress: this.progress, campaign: this.campaign, missions: this.missions, controller: c, nextMission: next, pilot: this.callsign, waiting: this.uploader.status.waiting },
         {
           play: () => (next ? this.showMissionBriefing(next) : this.showOperations()),
           operations: () => this.showOperations(),
@@ -385,7 +428,8 @@ class Game {
           setup: () => this.showSetup('menu'),
           settings: () => this.showSettings('menu'),
           info: () => this.showInfo('menu'),
-          fullscreen: () => this.fullscreen(),
+          pilot: () => this.showPilot(),
+          leaderboard: () => this.showLeaderboard('menu'),
         },
       ),
     );
@@ -469,15 +513,26 @@ class Game {
     }
     this.state = 'mdebrief';
     this.audio.silence();
+    this.sendRun(m.result.completed ? 'completed' : 'failed');
     const i = this.missions.indexOf(def);
     const next = this.missions[i + 1] ?? null;
     this.setScreen(
-      missionDebriefScreen(m.result, def, this.rankBefore, this.campaign.totalScore(), next, next !== null && this.campaign.isUnlocked(next), {
-        again: () => this.startMission(def),
-        next: () => (next ? this.showMissionBriefing(next) : this.showOperations()),
-        menu: () => this.showOperations(),
-        replay: this.canReplay() ? () => this.showReplay('mdebrief') : undefined,
-      }),
+      missionDebriefScreen(
+        m.result,
+        def,
+        this.rankBefore,
+        this.campaign.totalScore(),
+        next,
+        next !== null && this.campaign.isUnlocked(next),
+        {
+          again: () => this.startMission(def),
+          next: () => (next ? this.showMissionBriefing(next) : this.showOperations()),
+          menu: () => this.showOperations(),
+          replay: this.canReplay() ? () => this.showReplay('mdebrief') : undefined,
+          leaderboard: def.tutorial ? undefined : () => this.showLeaderboard('mdebrief', def.id),
+        },
+        this.recordedLine(),
+      ),
     );
   }
 
@@ -603,6 +658,7 @@ class Game {
     }
     this.state = 'debrief';
     this.audio.silence();
+    this.sendRun(s.result.completed ? 'completed' : 'failed');
     const next = nextLesson(l.id) ?? null;
     this.setScreen(
       debriefScreen(s.result, l, next, next !== null && this.progress.isUnlocked(next), {
@@ -654,6 +710,113 @@ class Game {
       if (JSON.stringify([c.rates, c.throttleLimit, c.throttleExpo]) !== before) this.recorder?.markInexact();
     }
     if (save) saveSettings(this.store, s);
+  }
+
+  // ------------------------------------------------------------------ pilot name, sending flights, leaderboard
+
+  /**
+   * Hand the current flight to the uploader, once. Nothing is sent without a
+   * pilot name, for a flight driven by a test hook, or for a flight too short
+   * to be one.
+   */
+  private sendRun(ended: RunEnding): void {
+    const rec = this.recorder;
+    if (!rec || this.runSent || !this.callsign || this.scripted) return;
+    if (rec.seconds < 3) return;
+    const run = rec.snapshot();
+    // Never armed: the pilot looked at the pad and left.
+    if (!run.events.some((e) => e.type === 'arm')) return;
+    this.runSent = true;
+    void this.uploader.add(run, this.callsign, ended).catch(() => undefined);
+  }
+
+  /** What to call the end of a flight that is being left rather than finished. */
+  private leaving(): RunEnding {
+    const rec = this.recorder;
+    if (!rec) return 'abandoned';
+    const result = this.mission?.result ?? this.session?.result ?? null;
+    if (result) return result.completed ? 'completed' : 'failed';
+    return this.lesson || this.mission ? 'abandoned' : 'free';
+  }
+
+  /** One line for the after-action screen: was this flight recorded, and as whom. */
+  private recordedLine(): string {
+    if (this.scripted) return '';
+    if (!this.callsign) return 'Not recorded. Set a pilot name on the title screen to record flights and join the leaderboard.';
+    return `Recorded as ${this.callsign}.`;
+  }
+
+  private showPilot(): void {
+    this.endFlight();
+    this.state = 'pilot';
+    this.setScreen(
+      pilotScreen(this.callsign, {
+        save: async (typed) => {
+          const name = pilotName(typed);
+          if (!name) return { ok: false, text: 'That cannot be a pilot name: 3 to 20 letters, digits, _ or -.' };
+          let text: string;
+          try {
+            text = (await this.uploader.registerPilot(name)) === 'new' ? `Welcome, ${name}. Your flights are recorded from now on.` : `Welcome back, ${name}. Your flights are recorded from now on.`;
+          } catch {
+            // No connection: the name is kept here and registered with the first flight that gets through.
+            text = `Flying as ${name}. The flight database could not be reached; flights are kept here and sent when it can be.`;
+          }
+          this.callsign = name;
+          savePilot(this.store, name);
+          void this.uploader.flush();
+          return { ok: true, text };
+        },
+        signOut: () => {
+          this.callsign = null;
+          savePilot(this.store, null);
+          this.showPilot();
+        },
+        back: () => this.showMenu(),
+      }),
+    );
+  }
+
+  private showLeaderboard(from: 'menu' | 'mdebrief', task?: string): void {
+    const ops = this.missions.filter((m) => !m.tutorial);
+    const first = task ?? this.nextMission()?.id ?? ops[0]!.id;
+    const selected = ops.some((m) => m.id === first) ? first : ops[0]!.id;
+    if (from === 'menu') this.endFlight();
+    this.state = 'leaderboard';
+    const assists: Record<string, string> = {};
+    for (const [k, v] of Object.entries(ASSIST_INFO)) assists[k] = v.label;
+    const screen = new LeaderboardScreen(
+      ops.map((m) => ({ id: m.id, label: `${missionLabel(this.missions, m)}: ${m.title}` })),
+      selected,
+      this.callsign,
+      assists,
+      { task: (id) => this.loadLeaderboard(id), back: () => this.closeLeaderboard() },
+    );
+    this.leaderboard = { screen, from, task: selected };
+    this.setScreen(screen.el);
+    this.loadLeaderboard(selected);
+  }
+
+  private loadLeaderboard(task: string): void {
+    const lb = this.leaderboard;
+    if (!lb) return;
+    lb.task = task;
+    lb.screen.loading();
+    this.uploader.leaderboard(task, 25).then(
+      (rows) => {
+        // The pilot may have picked another operation, or left, while this was on its way.
+        if (this.leaderboard === lb && lb.task === task) lb.screen.show(rows);
+      },
+      () => {
+        if (this.leaderboard === lb && lb.task === task) lb.screen.fail('The leaderboard could not be reached. Check the connection and try again.');
+      },
+    );
+  }
+
+  private closeLeaderboard(): void {
+    const from = this.leaderboard?.from ?? 'menu';
+    this.leaderboard = null;
+    if (from === 'mdebrief' && this.flightActive && this.mission?.result) this.showMissionDebrief();
+    else this.showMenu();
   }
 
   // ------------------------------------------------------------------ replay
@@ -743,7 +906,15 @@ class Game {
       a.click();
       a.remove();
       setTimeout(() => URL.revokeObjectURL(url), 30000);
-      screen.say(`Saved ${name} (${Math.max(1, Math.round(blob.size / 1024))} kB)`);
+      // A page shown inside another page is often not allowed to save files, and cannot tell whether it was.
+      let framed = true;
+      try {
+        framed = window.self !== window.top;
+      } catch {
+        /* cross-origin parent: framed */
+      }
+      const size = `${Math.max(1, Math.round(blob.size / 1024))} kB`;
+      screen.say(framed ? `Sent ${name} (${size}) to the browser. If no file appears, open the game in its own tab: an embedded page may not be allowed to save.` : `Saved ${name} (${size})`);
     } catch {
       screen.say('Could not save the file here');
     }
@@ -829,8 +1000,12 @@ class Game {
       throttleMid: hoverThrottle(params),
       throttleExpo: easy ? 0 : this.settings.throttleExpo / 100,
     };
+    // A flight that is being replaced (restart, another task) is sent as it stands.
+    this.sendRun(this.leaving());
     this.quad = new Quad(params, controller);
     this.replay = null;
+    this.runSent = false;
+    this.scripted = false;
     this.recorder = new RunRecorder({
       game: __GAME_VERSION__,
       id: newRunId(),
@@ -1013,8 +1188,10 @@ class Game {
     this.world.windConfig = CALM;
     this.easy = false;
     this.input.climbMode = false;
+    this.sendRun(this.leaving());
     this.recorder = null;
     this.replay = null;
+    this.leaderboard = null;
   }
 
   // ------------------------------------------------------------------ frame loop
@@ -1064,7 +1241,11 @@ class Game {
       case 'ops':
       case 'school':
       case 'free':
+      case 'pilot':
         if (esc) this.showMenu();
+        break;
+      case 'leaderboard':
+        if (esc) this.closeLeaderboard();
         break;
       case 'settings':
       case 'setup':
@@ -1161,6 +1342,7 @@ class Game {
     // What the simulation flies on is rounded to 32 bits (sticks) and whole hertz (the rate they arrive at),
     // so that the recording holds exactly those values and the flight can be flown again tick for tick.
     const from = this.debugSticks ?? inp.sticks;
+    if (this.debugSticks && !this.debugSendScripted) this.scripted = true;
     const sticks = this.simSticks;
     sticks.roll = Math.fround(from.roll);
     sticks.pitch = Math.fround(from.pitch);
@@ -1671,6 +1853,12 @@ class Game {
 
   /** When set, these replace the pilot's sticks (used by the browser test that flies a lesson). */
   debugSticks: Sticks | null = null;
+  /** Flights driven by the test hooks are never sent, unless a test of the sending itself sets this. */
+  debugSendScripted = false;
+
+  get debugUpload(): unknown {
+    return { pilot: this.callsign, runSent: this.runSent, scripted: this.scripted, ...this.uploader.status };
+  }
 
   debugArm(on: boolean): string | null {
     if (!on) {
@@ -1708,6 +1896,7 @@ class Game {
     q.fc.engageAirmode();
     // A quad moved by hand: the recording still shows what happened, but cannot be flown again from its controls.
     this.recorder?.markInexact();
+    if (!this.debugSendScripted) this.scripted = true;
     this.history.reset(q.pos, q.quat);
   }
 

@@ -1,7 +1,9 @@
 # Plan: pilot accounts, flight telemetry and replay
 
-Status: **phase 0 built and shipped (2026-12-07). Phase 1 started: the owner
-has created a Supabase project.**
+Status: **phase 0 shipped. Phase 1 built and shipped on the game's side
+(2026-12-07); it starts working when the owner has run `supabase/schema.sql`
+in their Supabase project. Until then flights of named pilots wait in the
+browser.**
 Requested by the owner on 2026-12-07: name-only accounts, a store of each
 player's control inputs, replay of a run for the player, and the same data
 kept "for ourselves" as input for drone-training work later.
@@ -228,6 +230,49 @@ Strike runs are still recorded for the player's own replay and score.
   for a later format version, when the volume is known.
 - Not done in phase 0: keeping past runs in the browser (only the flight just
   flown can be replayed), and replaying a run on a build with a different map.
+
+## 9b. Phase 1 as built
+
+- **Database** (`supabase/schema.sql`, run once by the owner): `pilots`
+  (the username, lower case, 3 to 20 of a-z 0-9 _ -), `runs` (one row per
+  flight: who, what, on which settings, how it ended, score, size, where the
+  file is), a private storage bucket `runs` for the recordings, and a public
+  view `leaderboard` (each pilot's best completed flight of each operation:
+  username, score, stars, time, assist, date, and nothing else).
+- **Access.** The game's public key may add a pilot, a flight and a file, and
+  read the leaderboard. It may not read, list, change or delete flights or
+  files. `tests/schema.test.ts` runs the script in an in-memory Postgres and
+  checks exactly that as role `anon`. One consequence found there: signing in
+  cannot be an upsert (that needs a right to read), so it is a plain insert
+  and "duplicate" means "this pilot exists".
+- **Pilot name.** A chip on the title screen says "Not recording" or the
+  pilot's name. The pilot screen has the one notice (what is recorded, that
+  it goes to a research study, that scores are public), the name box, and
+  "Stop recording". No other consent text, by the owner's decision.
+- **What is sent, and when.** Every flight of a named pilot of 3 seconds or
+  more in which the motors were started: when a lesson or operation ends
+  (completed or failed), and when any flight is left, restarted or replaced
+  (abandoned; free flights are "free"). Failed and abandoned attempts are
+  kept on purpose: the study is about learning. Flights driven by the test
+  hooks are never sent.
+- **Queue.** A flight goes into a queue in the browser (IndexedDB) first and
+  is sent from there: pilot, file, then row. No connection, a service that is
+  down, or a database not yet set up leave it queued; it is retried on the
+  next flight, on the next visit and when the browser comes back online. Only
+  a row the database rejects as wrong (400, 413, 422) is dropped.
+- **Leaderboard** screen from the title screen and from an operation's
+  after-action screen; the pilot's own row is picked out.
+- **Checked:** 17 tests of the uploader against a scripted stand-in, 8 of the
+  database rules, and `tools/upload-test.cjs` in a browser with a stand-in
+  database: nothing sent without a name; a free flight and a completed
+  operation sent with the right rows and a file that unpacks to that flight;
+  no double send; the leaderboard; an offline flight surviving a reload and
+  going out when the line is back; "Stop recording".
+- **Not yet checked: the real database.** `LIVE=1 node tools/upload-test.cjs`
+  does that once the script has been run; it writes a pilot named
+  `zz-test-...` and a few flights that can be deleted afterwards.
+- Not built: deleting one's own data (by request to the lab), keeping past
+  runs to replay later, ghosts of leaderboard runs, the training export.
 
 ## 10. Phases
 

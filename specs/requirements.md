@@ -140,6 +140,11 @@ Asked for and not done: a pass on how the trees themselves are drawn. "Better re
 | R-51 | A recorded flight flown again from its controls is the same flight, exactly | Tests in rate mode and Easy, at 30, 60 and 144 frames a second, in wind, on both airframes, through a crash and a fresh drone, a disarm in the air, and trees on the real map: every number of the final state equal. A browser run against a live keyboard flight: difference 0 |
 | R-52 | The pilot can watch the flight just flown: from the after-action screens and the pause menu, with a time bar, speeds from a quarter to four times, first or third person, and their own sticks shown | `tools/replay-test.cjs` |
 | R-53 | The pilot can save the recording to a file | The browser run saves it, unpacks it and finds the same run id |
+| R-54 | A pilot name, and nothing else, is the account. Flights are recorded and sent only for someone who has entered one, and the place where it is entered says what is recorded, that it goes to a research study and that scores are public | Browser run: with no name a flight sends nothing; the notice is on the pilot screen |
+| R-55 | Every flight of a named pilot (3 s or more, motors started) is sent to the lab's database with its recording: completed, failed and abandoned alike | Uploader tests; browser run with a stand-in database checks the rows and unpacks the file |
+| R-56 | A flight is never lost to a bad connection: it waits in the browser and is sent later, across reloads | Uploader tests (no connection, 5xx, a database not yet set up); browser run goes offline, reloads and comes back |
+| R-57 | The game's public key can add pilots, flights and recordings and read the leaderboard, and can do nothing else: recordings are private to the lab | `tests/schema.test.ts` runs the real script in Postgres and tries each thing as the public role |
+| R-58 | A public leaderboard: each pilot's best completed flight of each operation | Browser run; the view's columns are checked in the schema test |
 
 ### Content limits
 

@@ -177,6 +177,10 @@ so use it when you are practising for a real quad.
 - **Settings to match your quad:** rates (paste the output of `diff` from the
   Betaflight CLI to import them), throttle limit and throttle curve, camera
   tilt, field of view, lens curve, and an optional video-link delay.
+- **Pilot name and leaderboard:** enter a pilot name (nothing else) and your
+  flights are recorded and sent to the research study the game is built for,
+  and your best scores go on a public leaderboard. Without a name nothing is
+  recorded or sent. See `specs/telemetry-plan.md`.
 - **Replay:** watch the flight you just flew, from the after-action screen or
   the pause menu: time bar, slow motion, first or third person, your own
   sticks on screen. **Save to a file** keeps the recording.
@@ -190,7 +194,7 @@ Progress and settings are kept in the browser's local storage on your device.
 
 Checked here:
 
-- 348 automated tests (`npm test`): rate curves, step response, hover point,
+- 373 automated tests (`npm test`): rate curves, step response, hover point,
   top speed, battery endurance, prop wash, ground effect, wind, crash rules,
   frame-rate independence, stick directions, controller mapping, rates import,
   every scoring metric, gate logic, trick detection, progress, a scripted
@@ -201,7 +205,9 @@ Checked here:
   without speed, rising ground, the lake, a roof, wind, a sagging battery),
   the tutorial's coach, the water and tree rules, and flight recording (the
   file format, and that a recording flown again from its controls is the same
-  flight to the last digit).
+  flight to the last digit), sending flights (order, retries, what is kept
+  and what is dropped), and the database script's access rules, run in a real
+  Postgres.
 - Browser runs in headless Chromium with software rendering: the tutorial from
   the pad to the landing with every instruction checked, the Easy assist flown
   with real key presses, every menu screen, the whole lesson flow, controller
@@ -214,6 +220,8 @@ Checked here:
 
 Not checked:
 
+- **Sending flights to the real database.** It has been run against a
+  stand-in only; the real one needs `supabase/schema.sql` run in it first.
 - **Nobody has played the campaign by hand.** Par times, star thresholds and
   the strength of sentries and jammers are first guesses. Most operations have
   not been completed end to end, though tests show each task is possible.
@@ -249,7 +257,8 @@ Not checked:
 | `src/sim/` | Flight model: rates, controller (with height hold), motors, aerodynamics, battery, contacts, water and foliage; the map and its war-zone generator |
 | `src/game/` | Campaign: mission engine, the operations, the tutorial's coach, ranks, settings |
 | `src/training/` | Lessons, session logic, metrics, tricks, ghosts, progress |
-| `src/telemetry/` | Flight recording: the run format, the recorder, flying a run again from its controls |
+| `src/telemetry/` | Flight recording: the run format, the recorder, flying a run again from its controls; sending runs to the database |
+| `supabase/schema.sql` | The database: pilots, flights, the private store of recordings, the public leaderboard, and who may do what |
 | `src/input/` | Gamepad API, mapping wizard, keyboard |
 | `src/render/` | three.js scene: terrain and water, trees, grass, sky, effects, FPV lens |
 | `src/audio/` | Motor sound from rotor speeds; impact sounds |
@@ -288,6 +297,10 @@ node tools/keyboard-test.cjs shots
 
 ```bash
 node tools/replay-test.cjs shots
+```
+
+```bash
+node tools/upload-test.cjs shots
 ```
 
 ```bash
