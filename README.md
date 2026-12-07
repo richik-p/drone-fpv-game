@@ -56,11 +56,17 @@ That writes `dist-single/index.html`.
 
 ## Host it on GitHub Pages
 
-`.github/workflows/pages.yml` tests, builds and publishes the game every time
-`main` changes. It needs one setting, once: in the repository on GitHub, open
-**Settings**, then **Pages**, and under **Build and deployment** set **Source**
-to **GitHub Actions**. After the next run of the workflow the game is at
-`https://<your-user>.github.io/<repository>/`.
+`.github/workflows/pages.yml` tests and builds the game on every push, and
+publishes it from the repository's default branch. It needs one setting, once:
+in the repository on GitHub, open **Settings**, then **Pages**, and under
+**Build and deployment** set **Source** to **GitHub Actions**. After the next
+run of the workflow the game is at
+`https://<your-user>.github.io/<repository>/`. Until that setting is made the
+address shows "page not found".
+
+If you change the default branch after Pages is on, also allow the new branch
+under **Settings**, **Environments**, **github-pages**; GitHub only lets the
+branches listed there deploy.
 
 A page hosted this way is an ordinary web page, so a gamepad or a radio works
 on it (which is not certain for an embedded page).

@@ -1,21 +1,15 @@
-# Builds the game and publishes it to GitHub Pages whenever main changes.
-# Needs: Settings > Pages > Build and deployment > Source set to "GitHub Actions".
+# Tests and builds the game on every push, and publishes it to GitHub Pages
+# from the repository's default branch.
+# Needs, once: Settings > Pages > Build and deployment > Source set to
+# "GitHub Actions".
 name: Deploy to GitHub Pages
 
 on:
   push:
-    branches: [main]
   workflow_dispatch:
 
 permissions:
   contents: read
-  pages: write
-  id-token: write
-
-# One deploy at a time; a newer push replaces one that is still waiting.
-concurrency:
-  group: pages
-  cancel-in-progress: true
 
 jobs:
   build:
@@ -29,14 +23,23 @@ jobs:
       - run: npm ci
       - run: npm test
       - run: npm run build
-      - uses: actions/configure-pages@v6
       - uses: actions/upload-pages-artifact@v5
         with:
           path: dist
 
   deploy:
+    # GitHub Pages only accepts a deployment from the default branch unless the
+    # github-pages environment is told otherwise, so only that branch tries.
+    if: github.ref_name == github.event.repository.default_branch
     needs: build
     runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    # One deploy at a time; a newer one waits for the one that is running.
+    concurrency:
+      group: pages
+      cancel-in-progress: false
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
