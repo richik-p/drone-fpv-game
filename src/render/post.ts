@@ -90,6 +90,7 @@ const LensShader = {
     uNoise: { value: 0 },
     uTime: { value: 0 },
     uFade: { value: 1 },
+    uMurk: { value: 0 },
   },
   vertexShader: /* glsl */ `
     varying vec2 vUv;
@@ -110,6 +111,7 @@ const LensShader = {
     uniform float uNoise;
     uniform float uTime;
     uniform float uFade;
+    uniform float uMurk;
     varying vec2 vUv;
 
     float hash(vec2 p) {
@@ -139,6 +141,11 @@ const LensShader = {
     void main() {
       vec2 uv = vUv;
       float n = uNoise;
+      if (uMurk > 0.001) {
+        // Under water the picture swims.
+        uv.x += sin(uv.y * 31.0 + uTime * 2.3) * 0.007 * uMurk;
+        uv.y += sin(uv.x * 23.0 - uTime * 1.9) * 0.005 * uMurk;
+      }
       if (n > 0.001) {
         // Analog video break-up: line jitter, then whole bands tearing sideways.
         float frame = floor(uTime * 60.0);
@@ -167,6 +174,15 @@ const LensShader = {
       // Natural light fall-off toward the edge of a wide lens.
       float fall = pow(max(cos(min(theta, 1.5)), 0.0), 1.4);
       col *= mix(1.0, fall, uVignette);
+
+      if (uMurk > 0.001) {
+        // Lake water: green-brown, darker with every hand's width, nothing sharp in it.
+        float l = dot(col, vec3(0.2126, 0.7152, 0.0722));
+        vec3 water = vec3(0.016, 0.070, 0.058) + vec3(0.05, 0.19, 0.15) * l;
+        float motes = hash(floor(uv * vec2(190.0, 107.0)) + floor(uTime * 7.0)) * 0.03;
+        col = mix(col, water + motes, uMurk * 0.9);
+        col *= 1.0 - 0.55 * uMurk * smoothstep(0.2, 1.3, rho);
+      }
 
       // Sensor grain, stronger in the shadows.
       float lum = dot(col, vec3(0.2126, 0.7152, 0.0722));
@@ -243,7 +259,7 @@ export class PostChain {
     this.composer.setSize(width, height);
   }
 
-  setLens(lens: LensModel, o: { chromatic: number; vignette: number; grain: number; noise: number; fade: number; time: number }): void {
+  setLens(lens: LensModel, o: { chromatic: number; vignette: number; grain: number; noise: number; fade: number; time: number; murk?: number }): void {
     const u = this.lens.uniforms;
     u.uAspect!.value = lens.aspect;
     u.uK!.value = lens.k;
@@ -255,6 +271,7 @@ export class PostChain {
     u.uNoise!.value = o.noise;
     u.uFade!.value = o.fade;
     u.uTime!.value = o.time;
+    u.uMurk!.value = o.murk ?? 0;
   }
 
   render(dt: number): void {

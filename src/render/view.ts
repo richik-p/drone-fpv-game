@@ -5,7 +5,8 @@
 
 import * as THREE from 'three';
 import type { QuadParams } from '../sim/params';
-import type { Scenery } from '../sim/map';
+import type { Scenery, TreeInst } from '../sim/map';
+import type { QuadEvent } from '../sim/quad';
 import type { WindConfig, World } from '../sim/world';
 import type { MissionRuntime } from '../game/missionTypes';
 import type { ResolvedLayout } from '../training/types';
@@ -110,6 +111,11 @@ export class GameView {
   private chaseReady = false;
   private readonly lastPos = new THREE.Vector3();
   private readonly pilot = new THREE.Vector3(0, 1.7, 6);
+  private readonly treeList: TreeInst[];
+  /** What a crash has done to the quad, for this frame only: see `setCrashLook`. */
+  private readonly look = { damage: 0, seed: 0, smoking: false };
+  /** 0..1: how far the third-person camera has drawn back to look at a wreck. */
+  private wreckView = 0;
 
   constructor(canvas: HTMLCanvasElement, world: World, scenery: Scenery, params: QuadParams, quality: QualityName) {
     this.world = world;
@@ -131,7 +137,8 @@ export class GameView {
     this.scene.add(this.grass.mesh);
     this.scene.add(new Structures(scenery).group);
     this.scene.add(new Props(scenery.warzone).mesh);
-    this.effects = new Effects(scenery.warzone.smokes);
+    this.treeList = scenery.trees;
+    this.effects = new Effects(scenery.warzone.smokes, { heightAt: (x, z) => world.heightAt(x, z), waterLevel: world.waterLevel });
     this.scene.add(this.effects.group);
     this.windsock = new Windsock(scenery.windsock);
     this.scene.add(this.windsock.group);
@@ -163,6 +170,60 @@ export class GameView {
   explode(x: number, y: number, z: number, big: boolean, burn = false): void {
     this.effects.explode(x, y, z, big);
     if (burn) this.effects.ignite(x, y, z);
+  }
+
+  /**
+   * Show what the quad just ran into: dust from soil, sparks from anything
+   * hard, leaves and a shaking crown from a tree, a splash from water; and
+   * bits of the airframe if the hit broke it. `vel` is how the quad was moving.
+   */
+  impactFx(e: QuadEvent, vel: { x: number; y: number; z: number }): void {
+    const fx = this.effects;
+    const strength = Math.max(0.1, Math.min(1, e.speed / (e.crash ? 9 : 7)));
+    switch (e.surface) {
+      case 'water':
+        fx.splash(e.x, e.y, e.z, e.speed, e.crash);
+        return;
+      case 'ground':
+        // The bed of the lake throws up no dust.
+        if (e.y > this.world.waterLevel) fx.dust(e.x, e.y, e.z, e.nx, e.ny, e.nz, strength);
+        break;
+      case 'hard':
+        fx.sparks(e.x, e.y, e.z, e.nx, e.ny, e.nz, strength);
+        break;
+      case 'tree': {
+        const tree = this.treeList[e.tag];
+        const conifer = tree ? tree.kind === 0 : false;
+        fx.leaves(e.x, e.y, e.z, vel.x, vel.y, vel.z, Math.round(e.crash ? 22 + 30 * strength : 5 + 6 * strength), conifer, Math.round(e.crash ? 5 + 7 * strength : 1));
+        if (tree) {
+          this.trees.shake(tree.x, tree.z, e.crash ? 1 : 0.35 + 0.4 * strength);
+          // Leaves shaken loose from higher up come down after it.
+          if (e.crash) fx.leaves(tree.x, tree.y + tree.height * 0.68, tree.z, 0, 0, 0, 16, conifer, 0, tree.radius * 0.55);
+        }
+        break;
+      }
+    }
+    if (e.crash) fx.debris(e.x, e.y, e.z, vel.x, vel.y, vel.z, strength);
+  }
+
+  /** The quad is pushing through foliage: a few leaves come away and the tree stirs. */
+  brushFx(e: QuadEvent, vel: { x: number; y: number; z: number }): void {
+    const tree = this.treeList[e.tag];
+    const conifer = tree ? tree.kind === 0 : false;
+    this.effects.leaves(e.x, e.y, e.z, vel.x, vel.y, vel.z, Math.min(8, 2 + Math.round(e.speed * 0.6)), conifer, e.speed > 5 ? 1 : 0);
+    if (tree) this.trees.shake(tree.x, tree.z, Math.max(0.1, Math.min(0.45, e.speed / 14)));
+  }
+
+  /**
+   * How a crashed quad should look in the next frame: how broken its props
+   * are (0..1; `seed` picks which), and whether the wreck is smoking. Call it
+   * before every `render` while it applies; a frame without it shows an
+   * undamaged quad.
+   */
+  setCrashLook(damage: number, seed: number, smoking: boolean): void {
+    this.look.damage = damage;
+    this.look.seed = seed;
+    this.look.smoking = smoking;
   }
 
   /** Show a mission's targets, towers and masts. Null removes them and puts out its fires. */
@@ -257,6 +318,15 @@ export class GameView {
     this.quad.group.quaternion.copy(f.quat);
     this.quad.update(f.propAngle, f.motorOmega, f.armed, f.time);
     this.quad.setFirstPerson(this.mode === 'fpv');
+    this.quad.setDamage(this.look.damage, this.look.seed);
+    this.effects.setWreck(f.pos.x, f.pos.y, f.pos.z, this.look.smoking);
+    this.wreckView += ((this.look.damage > 0 ? 1 : 0) - this.wreckView) * (1 - Math.exp(-f.dt * 2.2));
+    this.look.damage = 0;
+    this.look.smoking = false;
+    const water = this.world.waterLevel;
+    // How far under the surface of the lake the quad is; hugely negative over dry land.
+    const depth = this.world.heightAt(f.pos.x, f.pos.z) < water ? water - f.pos.y : -1e9;
+    this.quad.setSubmerged(depth);
     this.quad.group.updateMatrixWorld(true);
 
     if (f.ghost) {
@@ -299,9 +369,12 @@ export class GameView {
       }
       const sy = Math.sin(this.chaseYaw);
       const cy = Math.cos(this.chaseYaw);
-      const ox = sy * this.chaseDist;
-      const oy = 0.3;
-      const oz = cy * this.chaseDist;
+      // After a crash the camera draws back and up, and looks at what is left.
+      const wv = this.wreckView;
+      const dist = this.chaseDist + 0.45 * wv;
+      const ox = sy * dist;
+      const oy = 0.3 + 0.5 * wv;
+      const oz = cy * dist;
       // Come in closer rather than look through a wall or the ground.
       let clear = 1;
       for (let i = 1; i <= 8; i++) {
@@ -309,7 +382,8 @@ export class GameView {
         const x = f.pos.x + ox * t;
         const y = f.pos.y + oy * t;
         const z = f.pos.z + oz * t;
-        if (y < this.world.heightAt(x, z) + 0.12 || this.world.collide(x, y, z, 0.12, HIT)) {
+        // (Leaves are not a wall: the camera stays back and looks through them.)
+        if (y < this.world.heightAt(x, z) + 0.12 || this.world.collide(x, y, z, 0.12, HIT, true)) {
           clear = Math.max(0.15, (i - 1) / 8);
           break;
         }
@@ -317,7 +391,21 @@ export class GameView {
       cam.position.set(f.pos.x + ox * clear, f.pos.y + oy * clear, f.pos.z + oz * clear);
       const floor = this.world.heightAt(cam.position.x, cam.position.z) + 0.2;
       if (cam.position.y < floor) cam.position.y = floor;
-      cam.lookAt(tmpV.set(f.pos.x - sy * 9, f.pos.y + 0.35, f.pos.z - cy * 9));
+      if (depth > -0.1) {
+        // The quad is in the lake: stand back above the surface and watch it go down.
+        const back = 1.5 + Math.min(1.2, Math.max(0, depth) * 0.5);
+        cam.position.set(f.pos.x + sy * back, water + 0.9 + Math.min(1.6, Math.max(0, depth) * 0.6), f.pos.z + cy * back);
+        cam.lookAt(f.pos);
+      } else {
+        const ahead = 9 * (1 - wv);
+        cam.lookAt(tmpV.set(f.pos.x - sy * ahead, f.pos.y + 0.35 * (1 - wv), f.pos.z - cy * ahead));
+      }
+      if (f.shake > 0.001) {
+        // A knock jolts the picture in this view too, less than the on-board camera.
+        const a = f.shake * 0.02;
+        tmpE.set((Math.random() - 0.5) * a, (Math.random() - 0.5) * a, (Math.random() - 0.5) * a);
+        cam.quaternion.multiply(tmpQ.setFromEuler(tmpE));
+      }
     } else {
       cam.position.copy(this.pilot);
       cam.lookAt(f.pos);
@@ -325,7 +413,7 @@ export class GameView {
     cam.updateMatrixWorld(true);
 
     this.env.follow(f.pos, f.time);
-    this.terrain.update(f.time);
+    this.terrain.update(f.time, f.wind);
     this.trees.update(cam.position, f.time, f.wind);
     this.grass.update(cam.position, f.time, f.wind);
     this.effects.update(f.dt, f.wind, cam.position);
@@ -334,6 +422,9 @@ export class GameView {
     this.ops.update(f.time);
 
     const fpv = this.mode === 'fpv';
+    // A camera that has gone under the surface of the lake sees lake.
+    const under = water - cam.position.y;
+    const murk = under > 0 && this.world.heightAt(cam.position.x, cam.position.z) < water ? Math.min(1, under / 0.12) : 0;
     this.post.setLens(this.lens, {
       chromatic: fpv ? this.quality.chromatic : 0,
       vignette: fpv ? 0.34 : 0.1,
@@ -341,6 +432,7 @@ export class GameView {
       noise: fpv ? f.linkNoise : 0,
       fade: f.fade,
       time: f.time,
+      murk,
     });
     this.post.render(f.dt);
   }
