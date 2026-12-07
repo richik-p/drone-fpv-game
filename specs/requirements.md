@@ -105,6 +105,16 @@ Each requirement lists its acceptance check. IDs are stable.
 | R-37 | Everything a mission places stands on clear, dry ground and can be reached | A test checks every target, marker, drop, post and mast of every operation against the map's colliders |
 | R-38 | A third-person view that follows behind the drone so the drone is on screen, with a mark where the drone's own camera points (that is what marks a target). Chosen in Settings, on a mission briefing, in Free flight, or with C in flight, and remembered | Seen in the browser run: flight, a banked turn, and a wall right behind the drone (the camera stays outside the wall) |
 
+### A gentler start (requested 2026-12-07)
+
+The owner's report after playing: the throttle is too sensitive, hovering is too hard, and a beginner needs to be shown what to do.
+
+| ID | Requirement | Accepted when |
+| --- | --- | --- |
+| R-39 | An Easy flight assist: the drone holds its height and levels itself. The throttle stick is a climb control (up climbs, down descends, at rest it hovers). It sits on the ground until a climb is asked for, lands when held down, and keeps a safe height over rising ground while hands-off. It is the default for operations and free flight and scores less than the other assists | Tests: climb rate, hands-off hover within 0.15 m, height kept within 1.2 m through full forward flight, a turn and a hard stop, descent and landing without damage, staying down after touchdown, gusty wind, a sagging battery, both airframes, and straight lines over the real terrain without touching it. Flown with real key presses in a browser run |
+| R-40 | The manual throttle is less twitchy around the hover point (throttle expo, as in Betaflight), adjustable | Default 45 percent around the airframe's own hover throttle |
+| R-41 | A guided first flight: one instruction on screen at a time, in the words of the control in use (keyboard, gamepad, radio): start the motors, climb, fly forward, turn (says which way), follow the markers, go home, land, stop the motors. It is the first entry of the campaign, is flown in Easy, and never stands in the way of the first operation | Unit tests of the coach for a clean flight, a quick pilot, a touch-down mid-lesson, a lost drone and a landing beside the pad; seen in a browser run |
+
 ### Content limits
 
 These are requirements too, and they apply to every later change.
