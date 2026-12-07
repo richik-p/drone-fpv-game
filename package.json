@@ -2,7 +2,7 @@
   "name": "sticktime-fpv",
   "private": true,
   "version": "0.1.0",
-  "description": "Sticktime \u2014 a browser FPV drone flight school built for real-world skill transfer",
+  "description": "Sticktime — a browser FPV drone flight school built for real-world skill transfer",
   "type": "module",
   "scripts": {
     "dev": "vite",
@@ -16,6 +16,7 @@
     "three": "^0.187.0"
   },
   "devDependencies": {
+    "@electric-sql/pglite": "^0.6.2",
     "@types/three": "^0.187.0",
     "typescript": "^7.0.2",
     "vite": "^8.4.1",
