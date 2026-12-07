@@ -5,6 +5,7 @@
  */
 
 import type { Sticks } from '../sim/controller';
+import type { OpsHud, OpsMarker } from '../game/missionTypes';
 import type { SessionHud } from '../training/types';
 import { clock, h, lapClock, TextCell } from './dom';
 
@@ -30,6 +31,8 @@ export interface HudFrame {
   fps: number;
   lowFps: boolean;
   task: SessionHud | null;
+  /** Show the crash count under the task (lessons). In an operation the drones row says it. */
+  countCrashes: boolean;
   toast: { text: string; kind: 'good' | 'warn' | 'bad' | 'info' } | null;
 }
 
@@ -38,7 +41,12 @@ interface Marker {
   label: TextCell;
   shown: boolean;
   off: boolean;
+  kind: string;
+  progress: number;
 }
+
+/** How many target markers can be on screen at once. */
+export const MAX_MARKERS = 6;
 
 export class Hud {
   readonly el: HTMLElement;
@@ -68,6 +76,15 @@ export class Hud {
   private lastBatteryKind = '';
   private lastToastKind = '';
   private lastBar = -1;
+  private readonly ops: HTMLElement;
+  private readonly opsScore: TextCell;
+  private readonly opsDrones: TextCell;
+  private readonly opsTime: TextCell;
+  private readonly meter: HTMLElement;
+  private readonly meterFill: HTMLElement;
+  private readonly meterLabel: TextCell;
+  private readonly link: TextCell;
+  private lastExposure = -1;
 
   constructor(parent: HTMLElement) {
     const cell = (cls: string) => {
@@ -107,19 +124,34 @@ export class Hud {
     this.hint = h('div', { class: 'hint' });
     this.perf = cell('perf');
 
-    for (let i = 0; i < 2; i++) {
+    for (let i = 0; i < MAX_MARKERS; i++) {
       const label = new TextCell(h('span'));
-      const el = h('div', { class: i === 0 ? 'marker' : 'marker next' }, label.el);
+      const el = h('div', { class: 'marker' }, label.el);
       el.hidden = true;
-      this.markers.push({ el, label, shown: false, off: false });
+      this.markers.push({ el, label, shown: false, off: false, kind: '', progress: -1 });
     }
+
+    // Campaign: score, drones left and time along the top; the sentry meter under them.
+    this.opsScore = new TextCell(h('b'));
+    this.opsDrones = new TextCell(h('span'));
+    this.opsTime = new TextCell(h('span'));
+    this.ops = h('div', { class: 'ops' }, h('span', null, 'SCORE ', this.opsScore.el), this.opsDrones.el, this.opsTime.el);
+    this.meterFill = h('i');
+    this.meterLabel = new TextCell(h('span', { class: 'lbl' }));
+    this.meter = h('div', { class: 'meter' }, this.meterLabel.el, h('div', { class: 'track' }, this.meterFill));
+    this.link = cell('osd link');
+    this.ops.hidden = true;
+    this.meter.hidden = true;
+    this.link.el.hidden = true;
 
     this.el = h(
       'div',
       { class: 'hud', 'aria-hidden': 'true' },
-      this.markers[1]!.el,
-      this.markers[0]!.el,
+      ...this.markers.map((m) => m.el).reverse(),
       this.crosshair,
+      this.ops,
+      this.meter,
+      this.link.el,
       this.batteryEl,
       this.statusEl,
       this.bl.el,
@@ -189,7 +221,7 @@ export class Hud {
         if (t.lap.best !== null) parts.push(`best ${lapClock(t.lap.best)}`);
         this.taskLap.set(parts.join('   '));
       } else {
-        this.taskLap.set(t.crashes > 0 ? `Crashes ${t.crashes}` : '');
+        this.taskLap.set(t.crashes > 0 && f.countCrashes ? `Crashes ${t.crashes}` : '');
       }
     }
 
@@ -220,19 +252,61 @@ export class Hud {
   /**
    * Place a target marker. `x`, `y` are CSS pixels; when `onScreen` is false
    * the position has already been clamped to the edge of the view.
+   * `kind` picks its colour and shape; `progress` (0..1) draws a ring filling up.
    */
-  setMarker(i: 0 | 1, show: boolean, x = 0, y = 0, onScreen = true, label = ''): void {
-    const m = this.markers[i]!;
+  setMarker(i: number, show: boolean, x = 0, y = 0, onScreen = true, label = '', kind = 'target', progress = 0): void {
+    const m = this.markers[i];
+    if (!m) return;
     if (show !== m.shown) {
       m.shown = show;
       m.el.hidden = !show;
     }
     if (!show) return;
     m.el.style.transform = `translate(${x.toFixed(1)}px, ${y.toFixed(1)}px)`;
-    if (onScreen === m.off) {
+    if (kind !== m.kind || onScreen === m.off) {
+      m.kind = kind;
       m.off = !onScreen;
-      m.el.classList.toggle('off', m.off);
+      m.el.className = `marker k-${kind}${m.off ? ' off' : ''}`;
+    }
+    const p = Math.round(progress * 50) / 50;
+    if (p !== m.progress) {
+      m.progress = p;
+      m.el.style.setProperty('--p', String(p));
     }
     m.label.set(label);
   }
+
+  /** Campaign read-outs. Null hides them (lessons and free flight). */
+  updateOps(o: OpsHud | null): void {
+    this.ops.hidden = o === null;
+    if (!o) {
+      this.meter.hidden = true;
+      this.link.el.hidden = true;
+      return;
+    }
+    this.opsScore.set(String(o.score));
+    this.opsDrones.set(`DRONES ${'▲'.repeat(Math.max(0, o.dronesLeft))}${'△'.repeat(Math.max(0, o.dronesTotal - o.dronesLeft))}`);
+    this.opsTime.set(`TIME ${clock(Math.max(0, o.timeLeft))}`);
+    this.opsTime.el.style.color = o.timeLeft < 20 ? 'var(--bad)' : '';
+
+    const show = o.seen || o.exposure > 0.02;
+    this.meter.hidden = !show;
+    if (show) {
+      const e = Math.round(o.exposure * 100);
+      if (e !== this.lastExposure) {
+        this.lastExposure = e;
+        this.meterFill.style.width = `${e}%`;
+        this.meter.classList.toggle('hot', o.exposure > 0.6);
+      }
+      this.meterLabel.set(o.seen ? 'SENTRY HAS YOU' : 'OUT OF SIGHT');
+    }
+    const weak = o.signal < 0.97;
+    this.link.el.hidden = !weak;
+    if (weak) {
+      this.link.set(`LINK ${String(Math.round(o.signal * 100)).padStart(3, ' ')}%`);
+      this.link.el.style.color = o.signal < 0.3 ? 'var(--bad)' : 'var(--warn)';
+    }
+  }
 }
+
+export type { OpsMarker };

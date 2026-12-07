@@ -66,6 +66,7 @@ function frame(): void {
     course: { activeGate: 0, nextGate: 1, activeZone: 0, activePad: 1, inZone: false },
     wind: { speed: num('wind', 4), heading: 0.6, gust: 0.3 },
     ghost: null,
+    shake: 0,
   });
   frames++;
   (window as unknown as { __frames: number }).__frames = frames;

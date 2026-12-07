@@ -4,6 +4,8 @@
  */
 
 import type { FlightMode, Sticks } from '../sim/controller';
+import { rankFor, type CampaignStore } from '../game/campaign';
+import { ASSIST_INFO, type Assist, type CampaignProgress, type MissionDef, type MissionResult } from '../game/missionTypes';
 import type { Settings } from '../game/settings';
 import type { InputManager, InputSource } from '../input/manager';
 import { MappingWizard, sticksFromProfile, WIZARD_PROMPTS, type InputProfile } from '../input/profile';
@@ -73,8 +75,21 @@ function controllerStatus(c: ControllerStatus): HTMLElement {
 
 // ------------------------------------------------------------------ main menu
 
+export interface MenuModel {
+  progress: ProgressStore;
+  campaign: CampaignStore;
+  missions: MissionDef[];
+  controller: ControllerStatus;
+  nextLesson: LessonDef | null;
+  nextMission: MissionDef | null;
+  /** Which list the right-hand side shows. */
+  tab: 'ops' | 'school';
+}
+
 export interface MenuActions {
   lesson(l: LessonDef): void;
+  mission(m: MissionDef): void;
+  tab(t: 'ops' | 'school'): void;
   freeFlight(): void;
   setup(): void;
   settings(): void;
@@ -82,69 +97,270 @@ export interface MenuActions {
   fullscreen(): void;
 }
 
-export function menuScreen(progress: ProgressStore, controller: ControllerStatus, next: LessonDef | null, a: MenuActions): HTMLElement {
-  const passed = LESSONS.filter((l) => progress.get(l.id).bestMedal !== 'none').length;
+function starRow(n: number, big = false): HTMLElement {
+  return h('span', { class: `stars${big ? ' big' : ''}`, 'aria-label': `${n} of 3 stars` }, h('b', null, '★'.repeat(n)), '★'.repeat(3 - n));
+}
+
+function rankCard(score: number): HTMLElement {
+  const rank = rankFor(score);
+  const span = rank.next === null ? 1 : (score - rank.floor) / Math.max(1, rank.next - rank.floor);
+  const bar = h('i');
+  bar.style.width = `${Math.round(Math.max(0, Math.min(1, span)) * 100)}%`;
+  return h(
+    'div',
+    { class: 'rank' },
+    h('div', null, h('span', { class: 'label' }, 'Rank'), h('div', { class: 'rank-name' }, rank.name)),
+    h(
+      'div',
+      { class: 'rank-bar' },
+      h('div', { class: 'progress' }, bar),
+      h('span', { class: 'label' }, rank.next === null ? `${score} points. Top rank.` : `${score} points. Next rank at ${rank.next}.`),
+    ),
+  );
+}
+
+export function menuScreen(m: MenuModel, a: MenuActions): HTMLElement {
+  const passed = LESSONS.filter((l) => m.progress.get(l.id).bestMedal !== 'none').length;
+  const stars = m.campaign.totalStars();
   const dock = h(
     'div',
     { class: 'dock' },
     h(
       'div',
       { class: 'brand' },
-      h('span', { class: 'label' }, 'FPV flight school'),
+      h('span', { class: 'label' }, 'FPV drone operations'),
       h('h1', null, 'Stick', h('span', null, 'time')),
-      h('p', null, 'Learn to fly a real FPV quad in acro: Betaflight rates, a 1 kHz flight model, and lessons you pass by flying well, not by logging hours.'),
+      h('p', null, 'Fly an FPV quad through a war-torn valley: scout, deliver, run the ruins and strike. Real flight physics underneath, and a flight school if you want to fly it properly.'),
     ),
-    controllerStatus(controller),
+    controllerStatus(m.controller),
     h(
       'nav',
       { class: 'nav' },
-      next
-        ? btn(passed === 0 ? `Start: ${next.title}` : `Continue: ${next.title}`, () => a.lesson(next), {
+      m.nextMission
+        ? btn(stars.earned === 0 ? `Start: ${m.nextMission.title}` : `Next operation: ${m.nextMission.title}`, () => a.mission(m.nextMission!), {
             primary: true,
-            small: `${passed} / ${LESSONS.length} passed`,
+            small: `${stars.earned} / ${stars.possible} stars`,
           })
-        : btn('Flight school complete', () => a.freeFlight(), { primary: true, small: `${passed} / ${LESSONS.length}` }),
+        : btn('All operations complete', () => a.tab('ops'), { primary: true, small: `${stars.earned} / ${stars.possible} stars` }),
+      m.nextLesson
+        ? btn(`Flight school: ${m.nextLesson.title}`, () => a.lesson(m.nextLesson!), { small: `${passed} / ${LESSONS.length} passed` })
+        : btn('Flight school', () => a.tab('school'), { small: `${passed} / ${LESSONS.length} passed` }),
       btn('Free flight', a.freeFlight, { small: 'no task' }),
-      btn('Controller setup', a.setup, { small: controller.needsSetup ? 'needed' : '' }),
+      btn('Controller setup', a.setup, { small: m.controller.needsSetup ? 'needed' : '' }),
       btn('Settings', a.settings, { small: 'rates, camera, graphics' }),
       btn('Before your first real pack', a.checklist, { small: 'checklist' }),
       btn('Full screen', a.fullscreen, { quiet: true, small: 'F' }),
     ),
-    h('p', { class: 'label' }, 'Progress is kept in this browser only. No account.'),
+    h('p', { class: 'label' }, 'A work of fiction. Progress is kept in this browser only.'),
   );
 
-  const school = h('div', { class: 'school' });
-  STAGES.forEach((stage, i) => {
-    const sp = progress.stageProgress(i);
-    const box = h(
-      'section',
-      { class: 'stage' },
-      h(
-        'header',
-        null,
-        h('span', { class: 'idx' }, String(i + 1).padStart(2, '0')),
-        h('h3', null, stage.title),
-        h('span', { class: 'outcome' }, stage.outcome),
-        h('span', { class: 'count' }, `${sp.done} / ${sp.total}`),
-      ),
-    );
-    for (const l of lessonsInStage(i)) {
-      const p = progress.get(l.id);
-      const open = progress.isUnlocked(l);
+  const side = h('div', { class: 'school' });
+  side.append(
+    h(
+      'div',
+      { class: 'tabs', role: 'tablist' },
+      h('button', { class: `tab${m.tab === 'ops' ? ' on' : ''}`, type: 'button', role: 'tab', 'aria-selected': m.tab === 'ops', onclick: () => a.tab('ops') }, 'Operations'),
+      h('button', { class: `tab${m.tab === 'school' ? ' on' : ''}`, type: 'button', role: 'tab', 'aria-selected': m.tab === 'school', onclick: () => a.tab('school') }, 'Flight school'),
+    ),
+  );
+
+  if (m.tab === 'ops') {
+    side.append(rankCard(m.campaign.totalScore()));
+    const box = h('section', { class: 'stage' }, h('header', null, h('span', { class: 'idx' }, 'OPS'), h('h3', null, 'Brackenfield valley'), h('span', { class: 'outcome' }, 'Seven operations. Finish one to open the next.'), h('span', { class: 'count' }, `${stars.earned} / ${stars.possible}`)));
+    m.missions.forEach((mission, i) => {
+      const p = m.campaign.get(mission.id);
+      const open = m.campaign.isUnlocked(mission);
       box.append(
         h(
           'button',
-          { class: 'lesson', type: 'button', disabled: !open, onclick: () => a.lesson(l), title: open ? '' : `Earn ${l.unlock} on the lesson before this one to open it` },
-          medalChip(p.bestMedal, false, p.attempts > 0 ? 'Tried' : open ? 'New' : 'Locked'),
-          h('span', null, h('span', { class: 't' }, l.title), h('br'), h('span', { class: 's' }, l.summary)),
-          h('span', { class: 'go' }, open ? 'Briefing' : `Needs ${l.unlock}`),
+          { class: 'lesson', type: 'button', disabled: !open, onclick: () => a.mission(mission), title: open ? '' : 'Complete the operation before this one to open it' },
+          open ? starRow(p.bestStars) : h('span', { class: 'medal' }, 'Locked'),
+          h('span', null, h('span', { class: 't' }, `${i + 1}. ${mission.title}`), h('br'), h('span', { class: 's' }, mission.summary)),
+          h('span', { class: 'go' }, !open ? 'Locked' : p.bestScore > 0 ? `Best ${p.bestScore}` : 'Briefing'),
+        ),
+      );
+    });
+    side.append(box);
+    side.append(h('p', { class: 'note plain' }, 'New to flying a quad? The flight school teaches it step by step, and its skills carry into every operation.'));
+  } else {
+    STAGES.forEach((stage, i) => {
+      const sp = m.progress.stageProgress(i);
+      const box = h(
+        'section',
+        { class: 'stage' },
+        h(
+          'header',
+          null,
+          h('span', { class: 'idx' }, String(i + 1).padStart(2, '0')),
+          h('h3', null, stage.title),
+          h('span', { class: 'outcome' }, stage.outcome),
+          h('span', { class: 'count' }, `${sp.done} / ${sp.total}`),
+        ),
+      );
+      for (const l of lessonsInStage(i)) {
+        const p = m.progress.get(l.id);
+        const open = m.progress.isUnlocked(l);
+        box.append(
+          h(
+            'button',
+            { class: 'lesson', type: 'button', disabled: !open, onclick: () => a.lesson(l), title: open ? '' : `Earn ${l.unlock} on the lesson before this one to open it` },
+            medalChip(p.bestMedal, false, p.attempts > 0 ? 'Tried' : open ? 'New' : 'Locked'),
+            h('span', null, h('span', { class: 't' }, l.title), h('br'), h('span', { class: 's' }, l.summary)),
+            h('span', { class: 'go' }, open ? 'Briefing' : `Needs ${l.unlock}`),
+          ),
+        );
+      }
+      side.append(box);
+    });
+  }
+
+  return h('div', { class: 'screen' }, dock, side);
+}
+
+// ------------------------------------------------------------------ operations
+
+export function missionBriefingScreen(
+  def: MissionDef,
+  index: number,
+  p: CampaignProgress,
+  assist: Assist,
+  controller: ControllerStatus,
+  drawMap: (canvas: HTMLCanvasElement) => void,
+  a: { fly(): void; back(): void; setup(): void; assist(v: Assist): void },
+): HTMLElement {
+  const canvas = h('canvas', { class: 'opmap', 'aria-label': 'Map of the operation' });
+  // Draw once it has a size.
+  requestAnimationFrame(() => drawMap(canvas));
+  const strikes = def.stages.reduce((n, s) => n + (s.type === 'strike' ? s.targets.length : 0), 0);
+  const facts = [
+    `${def.drones} drones`,
+    strikes > 0 ? `${strikes} to destroy` : null,
+    `Time limit ${Math.floor(def.timeLimit / 60)}:${String(def.timeLimit % 60).padStart(2, '0')}`,
+    `A good time is ${def.parTime} s`,
+    def.lookouts.length > 0 ? `${def.lookouts.length} sentry ${def.lookouts.length === 1 ? 'post' : 'posts'}` : 'No sentry posts',
+    def.jammers.length > 0 ? `${def.jammers.length} jammer${def.jammers.length === 1 ? '' : 's'}` : null,
+    def.wind && def.wind.speed > 0 ? `Wind ${Math.round(def.wind.speed * 3.6)} km/h` : null,
+  ].filter((x): x is string => x !== null);
+  const blocked = controller.name !== null && controller.needsSetup;
+  const assistRow = h('div', { class: 'seg', role: 'radiogroup', 'aria-label': 'Flight assist' });
+  const assistNote = h('p', { class: 'help' });
+  const drawAssist = (current: Assist): void => {
+    clear(assistRow);
+    for (const key of ['angle', 'limit', 'acro'] as Assist[]) {
+      const info = ASSIST_INFO[key];
+      assistRow.append(
+        h(
+          'button',
+          {
+            class: `tab${key === current ? ' on' : ''}`,
+            type: 'button',
+            role: 'radio',
+            'aria-checked': key === current,
+            onclick: () => {
+              a.assist(key);
+              drawAssist(key);
+            },
+          },
+          info.label,
+          h('small', null, ` x${info.multiplier}`),
         ),
       );
     }
-    school.append(box);
-  });
+    assistNote.textContent = `${ASSIST_INFO[current].blurb} Score multiplier x${ASSIST_INFO[current].multiplier}.`;
+  };
+  drawAssist(assist);
+  return h(
+    'div',
+    { class: 'screen centered' },
+    h(
+      'div',
+      { class: 'card wide' },
+      h('header', null, h('span', { class: 'label' }, `Operation ${index + 1} of 7`), h('h2', null, def.title), h('p', null, def.summary)),
+      h(
+        'div',
+        { class: 'grid2' },
+        h(
+          'div',
+          { style: 'display:flex;flex-direction:column;gap:12px' },
+          h('h3', null, 'Orders'),
+          h('ol', null, ...def.briefing.map((b) => h('li', null, b))),
+          h('p', { class: 'note plain' }, facts.join('. '), '.'),
+        ),
+        h(
+          'div',
+          { style: 'display:flex;flex-direction:column;gap:8px' },
+          canvas,
+          h(
+            'div',
+            { class: 'legend' },
+            h('span', { class: 'lg launch' }, 'Launch'),
+            h('span', { class: 'lg route' }, 'Route / mark'),
+            h('span', { class: 'lg strike' }, 'Destroy'),
+            h('span', { class: 'lg drop' }, 'Land'),
+            h('span', { class: 'lg sentry' }, 'Sentry range'),
+            h('span', { class: 'lg jammer' }, 'Jammer'),
+          ),
+          h('h3', { style: 'margin-top:6px' }, 'Flight assist'),
+          assistRow,
+          assistNote,
+        ),
+      ),
+      p.attempts > 0 ? h('p', { class: 'label' }, `Best so far: ${p.bestScore} points, ${p.bestStars} of 3 stars, ${p.attempts} ${p.attempts === 1 ? 'attempt' : 'attempts'}`) : null,
+      blocked ? controllerStatus(controller) : null,
+      h('div', { class: 'actions' }, btn('Launch', a.fly, { primary: true, small: 'Enter' }), blocked ? btn('Controller setup', a.setup) : null, btn('Back', a.back, { quiet: true, small: 'Esc' })),
+    ),
+  );
+}
 
-  return h('div', { class: 'screen' }, dock, school);
+export function missionDebriefScreen(
+  r: MissionResult,
+  def: MissionDef,
+  rankBefore: string,
+  totalScore: number,
+  next: MissionDef | null,
+  nextOpen: boolean,
+  a: { again(): void; next(): void; menu(): void },
+): HTMLElement {
+  const rank = rankFor(totalScore);
+  const promoted = rank.name !== rankBefore;
+  const rows = r.breakdown.map((line) => h('tr', null, h('td', null, line.label), h('td', { class: 'num' }, line.points > 0 ? `+${line.points}` : String(line.points))));
+  const canAdvance = r.completed && next !== null && nextOpen;
+  return h(
+    'div',
+    { class: 'screen centered' },
+    h(
+      'div',
+      { class: 'card' },
+      h('header', null, h('span', { class: 'label' }, `After action  ${def.title}`), h('h2', null, r.completed ? 'Operation complete' : (r.failReason ?? 'Operation failed'))),
+      h(
+        'div',
+        { class: 'result-head' },
+        starRow(r.stars, true),
+        h('div', { class: 'score' }, String(r.score), h('small', null, ' points')),
+        h(
+          'div',
+          null,
+          h('div', { class: 'num' }, `Time ${lapClock(r.time)}   Drones lost ${r.dronesLost}`),
+          h('div', { class: 'label' }, `${ASSIST_INFO[r.assist].label}${def.lookouts.length > 0 ? (r.spotted ? '. Spotted by a sentry.' : '. Never spotted.') : ''}`),
+          r.isBest ? h('div', { class: 'label', style: 'color:var(--ok)' }, 'New best score') : null,
+        ),
+      ),
+      rows.length > 0
+        ? h('div', { class: 'table-wrap' }, h('table', { class: 'metrics' }, h('tbody', null, ...rows, h('tr', null, h('th', null, 'Total'), h('th', { class: 'num' }, String(r.score))))))
+        : null,
+      r.completed && r.stars < 3
+        ? h('p', { class: 'note plain' }, `Two stars at ${def.stars[0]} points, three at ${def.stars[1]}. Lose fewer drones, beat ${def.parTime} seconds, stay unseen, or fly with less assist.`)
+        : null,
+      promoted ? h('div', { class: 'note' }, h('b', null, 'Promoted. '), `You are now ${rank.name}.`) : rankCard(totalScore),
+      h(
+        'div',
+        { class: 'actions' },
+        canAdvance ? btn(`Next: ${next.title}`, a.next, { primary: true }) : null,
+        btn(r.completed ? 'Fly it again' : 'Try again', a.again, { primary: !canAdvance, small: 'Enter' }),
+        btn('Operations', a.menu, { quiet: true, small: 'Esc' }),
+      ),
+    ),
+  );
 }
 
 // ------------------------------------------------------------------ briefing
@@ -220,9 +436,11 @@ export function briefingScreen(l: LessonDef, p: LessonProgress, controller: Cont
 
 export function pauseScreen(
   title: string,
-  inLesson: boolean,
+  kind: 'lesson' | 'mission' | 'free',
   a: { resume(): void; restart(): void; settings(): void; setup(): void; quit(): void },
 ): HTMLElement {
+  const restart = kind === 'lesson' ? 'Restart lesson' : kind === 'mission' ? 'Restart operation' : 'Back to the pad';
+  const quit = kind === 'lesson' ? 'Leave lesson' : kind === 'mission' ? 'Call off the operation' : 'Back to the menu';
   return h(
     'div',
     { class: 'screen centered' },
@@ -234,10 +452,10 @@ export function pauseScreen(
         'nav',
         { class: 'nav' },
         btn('Resume', a.resume, { primary: true, small: 'Esc' }),
-        btn(inLesson ? 'Restart lesson' : 'Back to the pad', a.restart, { small: 'R' }),
+        btn(restart, a.restart, { small: 'R' }),
         btn('Settings', a.settings),
         btn('Controller setup', a.setup),
-        btn(inLesson ? 'Leave lesson' : 'Back to flight school', a.quit, { quiet: true }),
+        btn(quit, a.quit, { quiet: true }),
       ),
       h('p', { class: 'note plain' }, 'Lower the throttle before you resume. The quad carries on exactly where it was.'),
     ),
@@ -590,7 +808,7 @@ export function freeFlightScreen(settings: Settings, a: { changed(): void; fly()
     h(
       'div',
       { class: 'card' },
-      h('header', null, h('span', { class: 'label' }, 'Free flight'), h('h2', null, 'Brackenfield'), h('p', null, 'No task and no score. Take off from the pad and fly anywhere.')),
+      h('header', null, h('span', { class: 'label' }, 'Free flight'), h('h2', null, 'Brackenfield valley'), h('p', null, 'No task and no score. Explore the field, the woods, the road and the ruined village.')),
       h(
         'div',
         { class: 'grid2' },
@@ -636,6 +854,21 @@ export function freeFlightScreen(settings: Settings, a: { changed(): void; fly()
           'fieldset',
           null,
           h('legend', null, 'Conditions'),
+          selectField(
+            'Start at',
+            'The field is open and safe. The others put you straight into the ruins.',
+            [
+              ['field', 'The flying field'],
+              ['village', 'South of the village'],
+              ['road', 'The road, west of the village'],
+              ['roadblock', 'Beside the road block'],
+            ],
+            settings.freeStart,
+            (v) => {
+              settings.freeStart = v;
+              ch();
+            },
+          ),
           rangeField('Wind', 'Gusty above 10 km/h.', 0, 12, 0.5, settings.freeWind, (v) => `${Math.round(v * 3.6)} km/h`, (v) => {
             settings.freeWind = v;
             ch();

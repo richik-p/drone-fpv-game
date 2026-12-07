@@ -179,6 +179,49 @@ export class MotorAudio {
     src.start();
   }
 
+  /**
+   * An explosion heard from `distance` metres: a crack of noise that rolls off
+   * into a low rumble, quieter and duller the further away it is.
+   */
+  boom(distance: number): void {
+    const ctx = this.ctx;
+    if (!ctx || !this.master) return;
+    const near = 1 / (1 + (distance / 60) ** 2);
+    const seconds = 1.6;
+    const len = Math.floor(ctx.sampleRate * seconds);
+    const buf = ctx.createBuffer(1, len, ctx.sampleRate);
+    const d = buf.getChannelData(0);
+    let s = 4242;
+    for (let i = 0; i < len; i++) {
+      s = (s * 1664525 + 1013904223) >>> 0;
+      const t = i / len;
+      d[i] = ((s / 4294967296) * 2 - 1) * (Math.exp(-t * 26) * 0.9 + Math.exp(-t * 4.5) * 0.5);
+    }
+    const src = ctx.createBufferSource();
+    src.buffer = buf;
+    const f = ctx.createBiquadFilter();
+    f.type = 'lowpass';
+    const t0 = ctx.currentTime;
+    f.frequency.setValueAtTime(600 + 5000 * near, t0);
+    f.frequency.exponentialRampToValueAtTime(140, t0 + 0.9);
+    const g = ctx.createGain();
+    g.gain.value = 0.25 + 0.95 * near;
+    src.connect(f).connect(g).connect(this.master);
+    src.start();
+    // The thump underneath.
+    const o = ctx.createOscillator();
+    o.type = 'sine';
+    o.frequency.setValueAtTime(95, t0);
+    o.frequency.exponentialRampToValueAtTime(32, t0 + 0.5);
+    const og = ctx.createGain();
+    og.gain.setValueAtTime(0.0001, t0);
+    og.gain.exponentialRampToValueAtTime(0.5 * near + 0.05, t0 + 0.02);
+    og.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.7);
+    o.connect(og).connect(this.master);
+    o.start(t0);
+    o.stop(t0 + 0.8);
+  }
+
   /** A short tone: gate passed, objective done, warning. */
   beep(freq: number, seconds = 0.09, gain = 0.12): void {
     const ctx = this.ctx;

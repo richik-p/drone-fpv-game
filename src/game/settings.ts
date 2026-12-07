@@ -3,6 +3,7 @@
 import type { FlightMode } from '../sim/controller';
 import { DEFAULT_RATES, type RatesProfile } from '../sim/rates';
 import type { QualityName } from '../render/view';
+import type { Assist } from './missionTypes';
 
 export interface Settings {
   rates: RatesProfile;
@@ -30,6 +31,10 @@ export interface Settings {
   freeTrainerLimit: number;
   freeWind: number;
   freeBattery: boolean;
+  /** Where free flight starts: field, village, road or roadblock. */
+  freeStart: string;
+  /** How much the flight controller helps in the campaign. */
+  opsAssist: Assist;
 }
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -50,6 +55,8 @@ export const DEFAULT_SETTINGS: Settings = {
   freeTrainerLimit: 0,
   freeWind: 0,
   freeBattery: true,
+  freeStart: 'field',
+  opsAssist: 'angle',
 };
 
 const KEY = 'sticktime.settings.v1';
@@ -75,6 +82,7 @@ export function loadSettings(store: Pick<Storage, 'getItem'>): Settings {
     else out.rates = cloneRates(DEFAULT_SETTINGS.rates);
     if (!['low', 'medium', 'high'].includes(out.quality)) out.quality = 'medium';
     out.throttleLimit = Math.max(40, Math.min(100, out.throttleLimit));
+    if (!['angle', 'limit', 'acro'].includes(out.opsAssist)) out.opsAssist = 'angle';
   } catch {
     /* corrupt or blocked storage: fall back to defaults */
   }

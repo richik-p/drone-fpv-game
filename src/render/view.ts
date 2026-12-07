@@ -7,11 +7,13 @@ import * as THREE from 'three';
 import type { QuadParams } from '../sim/params';
 import type { Scenery } from '../sim/map';
 import type { WindConfig, World } from '../sim/world';
+import type { MissionRuntime } from '../game/missionTypes';
 import type { ResolvedLayout } from '../training/types';
 import { CourseView, type CourseState } from './course';
 import { Effects } from './effects';
 import { Environment, SKY_PRESETS, type SkyPreset } from './environment';
 import { Grass } from './grass';
+import { OpsView } from './ops';
 import { lensModel, PostChain, projectThroughLens, type LensModel } from './post';
 import { Props } from './props';
 import { QuadModel } from './quadModel';
@@ -69,6 +71,8 @@ export interface FrameState {
   course: CourseState | null;
   wind: WindConfig;
   ghost: { pos: THREE.Vector3; quat: THREE.Quaternion } | null;
+  /** Camera shake 0..1 (a blast nearby). */
+  shake: number;
 }
 
 const tmpV = new THREE.Vector3();
@@ -89,6 +93,8 @@ export class GameView {
   private readonly windsock: Windsock;
   private readonly effects: Effects;
   private readonly course = new CourseView();
+  private readonly ops = new OpsView();
+  private readonly world: World;
   private quad: QuadModel;
   private ghost: QuadModel;
   private readonly camera = new THREE.PerspectiveCamera(90, 16 / 9, 0.04, 14000);
@@ -103,6 +109,7 @@ export class GameView {
   private readonly pilot = new THREE.Vector3(0, 1.7, 6);
 
   constructor(canvas: HTMLCanvasElement, world: World, scenery: Scenery, params: QuadParams, quality: QualityName) {
+    this.world = world;
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: false, powerPreference: 'high-performance', stencil: false });
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
@@ -126,6 +133,7 @@ export class GameView {
     this.windsock = new Windsock(scenery.windsock);
     this.scene.add(this.windsock.group);
     this.scene.add(this.course.group);
+    this.scene.add(this.ops.group);
 
     this.quad = new QuadModel(params);
     this.scene.add(this.quad.group);
@@ -148,9 +156,16 @@ export class GameView {
     this.effects.setLight(c.r * k + sky, c.g * k + sky, c.b * k + sky * 1.05);
   }
 
-  /** Flash, fire and smoke at a point. */
-  explode(x: number, y: number, z: number, big: boolean): void {
+  /** Flash, fire and smoke at a point. `burn` leaves a fire there until the mission ends. */
+  explode(x: number, y: number, z: number, big: boolean, burn = false): void {
     this.effects.explode(x, y, z, big);
+    if (burn) this.effects.ignite(x, y, z);
+  }
+
+  /** Show a mission's targets, towers and masts. Null removes them and puts out its fires. */
+  setMission(mission: MissionRuntime | null): void {
+    this.ops.build(mission, this.world);
+    if (!mission) this.effects.extinguish();
   }
 
   setQuality(name: QualityName): void {
@@ -255,6 +270,11 @@ export class GameView {
       this.quad.cameraMount.getWorldPosition(cam.position);
       tmpQ.setFromAxisAngle(X_AXIS, (this.settings.tilt * Math.PI) / 180);
       cam.quaternion.copy(f.quat).multiply(tmpQ);
+      if (f.shake > 0.001) {
+        const a = f.shake * 0.045;
+        tmpE.set((Math.random() - 0.5) * a, (Math.random() - 0.5) * a, (Math.random() - 0.5) * a);
+        cam.quaternion.multiply(tmpQ.setFromEuler(tmpE));
+      }
     } else if (this.mode === 'chase') {
       // Follow behind along the quad's heading only, so rolls do not spin the world.
       tmpE.setFromQuaternion(f.quat, 'YXZ');
@@ -281,6 +301,7 @@ export class GameView {
     this.effects.update(f.dt, f.wind, cam.position);
     this.windsock.update(f.wind, f.time);
     this.course.update(f.course ?? NO_COURSE, f.time);
+    this.ops.update(f.time);
 
     const fpv = this.mode === 'fpv';
     this.post.setLens(this.lens, {

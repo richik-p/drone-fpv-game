@@ -11,6 +11,10 @@
 import './ui/styles.css';
 import * as THREE from 'three';
 import { MotorAudio } from './audio/motors';
+import { CampaignStore, rankFor } from './game/campaign';
+import { MissionSession, missionColliders } from './game/mission';
+import { buildMissions } from './game/missions';
+import type { DroneLoss, MissionDef, OpsMarker } from './game/missionTypes';
 import { loadSettings, safeStorage, saveSettings, type Settings } from './game/settings';
 import { InputManager, type InputFrame } from './input/manager';
 import { GameView, type FrameState, type ViewMode } from './render/view';
@@ -23,13 +27,16 @@ import { FixedStepper } from './sim/stepper';
 import { World, type WindConfig } from './sim/world';
 import { addLayoutColliders, LESSONS, lessonById, nextLesson, ProgressStore, Session, SPAWN_HEIGHT } from './training';
 import type { LessonDef, Vec3 } from './training/types';
-import { Hud, type HudFrame } from './ui/hud';
+import { Hud, MAX_MARKERS, type HudFrame } from './ui/hud';
+import { drawMissionMap } from './ui/missionMap';
 import {
   briefingScreen,
   checklistScreen,
   debriefScreen,
   freeFlightScreen,
   menuScreen,
+  missionBriefingScreen,
+  missionDebriefScreen,
   pauseScreen,
   settingsScreen,
   SetupScreen,
@@ -41,7 +48,15 @@ const HISTORY = 96;
 const FREE_SPAWN = { x: 0, z: 40, heading: 0 };
 const CALM: WindConfig = { speed: 0, heading: 0, gust: 0 };
 
-type State = 'menu' | 'briefing' | 'free' | 'flying' | 'paused' | 'debrief' | 'settings' | 'setup' | 'checklist';
+type State = 'menu' | 'briefing' | 'mbrief' | 'free' | 'flying' | 'paused' | 'debrief' | 'mdebrief' | 'settings' | 'setup' | 'checklist';
+
+const LOSS_TEXT: Record<DroneLoss, string> = {
+  crash: 'Drone lost',
+  battery: 'Battery empty. Drone lost',
+  jammed: 'Link jammed. Drone lost',
+  shotDown: 'Shot down',
+  strike: 'Target hit',
+};
 
 /** The last few poses, one per physics tick, so the view can be drawn smoothly between ticks and with a video delay. */
 class PoseHistory {
@@ -98,6 +113,8 @@ class Game {
   private readonly audio = new MotorAudio();
   private readonly world = new World();
   private readonly scenery = buildScenery(this.world);
+  private readonly missions = buildMissions(this.scenery);
+  private readonly campaign = new CampaignStore(this.store, this.missions);
   private readonly view: GameView;
   private readonly hud: Hud;
   private readonly stepper = new FixedStepper(TICK);
@@ -118,6 +135,15 @@ class Game {
   private session: Session | null = null;
   /** True when the lesson imposes its own rates, so Settings must not overwrite them. */
   private lessonRates = false;
+  private missionDef: MissionDef | null = null;
+  private mission: MissionSession | null = null;
+  private menuTab: 'ops' | 'school' = 'ops';
+  /** When the current drone was lost (game clock), or -1. */
+  private lostAt = -1;
+  /** The video feed is dead: the drone was destroyed or jammed. */
+  private feedLost = false;
+  private shake = 0;
+  private rankBefore = '';
   private viewMode: ViewMode = 'fpv';
   private readonly pilot = new THREE.Vector3();
   private flightTime = 0;
@@ -166,6 +192,7 @@ class Game {
     course: null,
     wind: CALM,
     ghost: null,
+    shake: 0,
   };
   private readonly hf: HudFrame = {
     fpv: true,
@@ -184,6 +211,7 @@ class Game {
     fps: 60,
     lowFps: false,
     task: null,
+    countCrashes: true,
     toast: null,
   };
 
@@ -262,13 +290,83 @@ class Game {
     const c = this.controllerStatus();
     this.menuKey = `${c.name}|${c.needsSetup}|${c.blocked}|${c.source}`;
     this.setScreen(
-      menuScreen(this.progress, c, this.nextUp() ?? this.firstUnpassed(), {
-        lesson: (l) => this.showBriefing(l),
-        freeFlight: () => this.showFree(),
-        setup: () => this.showSetup('menu'),
-        settings: () => this.showSettings('menu'),
-        checklist: () => this.showChecklist(),
-        fullscreen: () => this.fullscreen(),
+      menuScreen(
+        {
+          progress: this.progress,
+          campaign: this.campaign,
+          missions: this.missions,
+          controller: c,
+          nextLesson: this.nextUp() ?? this.firstUnpassed(),
+          nextMission: this.nextMission(),
+          tab: this.menuTab,
+        },
+        {
+          lesson: (l) => this.showBriefing(l),
+          mission: (m) => this.showMissionBriefing(m),
+          tab: (t) => {
+            this.menuTab = t;
+            this.showMenu();
+          },
+          freeFlight: () => this.showFree(),
+          setup: () => this.showSetup('menu'),
+          settings: () => this.showSettings('menu'),
+          checklist: () => this.showChecklist(),
+          fullscreen: () => this.fullscreen(),
+        },
+      ),
+    );
+  }
+
+  /** The first operation that is open and not yet completed. */
+  private nextMission(): MissionDef | null {
+    for (const m of this.missions) {
+      if (this.campaign.get(m.id).bestStars === 0) return this.campaign.isUnlocked(m) ? m : null;
+    }
+    return null;
+  }
+
+  private showMissionBriefing(def: MissionDef): void {
+    this.endFlight();
+    this.state = 'mbrief';
+    this.menuTab = 'ops';
+    this.missionDef = def;
+    this.setScreen(
+      missionBriefingScreen(
+        def,
+        this.missions.indexOf(def),
+        this.campaign.get(def.id),
+        this.settings.opsAssist,
+        this.controllerStatus(),
+        (canvas) => drawMissionMap(canvas, this.scenery, this.world, def),
+        {
+          fly: () => this.startMission(def),
+          back: () => this.showMenu(),
+          setup: () => this.showSetup('menu'),
+          assist: (v) => {
+            this.settings.opsAssist = v;
+            saveSettings(this.store, this.settings);
+          },
+        },
+      ),
+    );
+  }
+
+  private showMissionDebrief(): void {
+    const m = this.mission;
+    const def = this.missionDef;
+    if (!m || !def || !m.result) {
+      this.showMenu();
+      return;
+    }
+    this.state = 'mdebrief';
+    this.audio.silence();
+    const i = this.missions.indexOf(def);
+    const next = this.missions[i + 1] ?? null;
+    this.setScreen(
+      missionDebriefScreen(m.result, def, this.rankBefore, this.campaign.totalScore(), next, next !== null && this.campaign.isUnlocked(next), {
+        again: () => this.startMission(def),
+        next: () => (next ? this.showMissionBriefing(next) : this.showMenu()),
+        menu: () => this.showMenu(),
       }),
     );
   }
@@ -318,7 +416,10 @@ class Game {
       settingsScreen(this.settings, {
         changed: () => this.applySettings(true),
         close: () => this.closeOverlay(),
-        resetProgress: () => this.progress.reset(),
+        resetProgress: () => {
+          this.progress.reset();
+          this.campaign.reset();
+        },
       }),
     );
   }
@@ -345,18 +446,28 @@ class Game {
     if (!this.flightActive) return;
     this.state = 'paused';
     this.audio.silence();
+    const kind = this.missionDef && this.mission ? 'mission' : this.lesson ? 'lesson' : 'free';
+    const title = kind === 'mission' ? this.missionDef!.title : kind === 'lesson' ? this.lesson!.title : 'Free flight';
     this.setScreen(
-      pauseScreen(this.lesson ? this.lesson.title : 'Free flight', this.lesson !== null, {
+      pauseScreen(title, kind, {
         resume: () => this.resume(),
-        restart: () => (this.lesson ? this.startLesson(this.lesson) : this.startFree()),
+        restart: () => this.restartFlight(),
         settings: () => this.showSettings('paused'),
         setup: () => this.showSetup('paused'),
         quit: () => {
           this.session?.abort('Left the lesson');
+          this.mission?.abort('Called off');
           this.showMenu();
         },
       }),
     );
+  }
+
+  /** Start the current lesson, operation or free flight again from the pad. */
+  private restartFlight(): void {
+    if (this.mission && this.missionDef) this.startMission(this.missionDef);
+    else if (this.lesson) this.startLesson(this.lesson);
+    else this.startFree();
   }
 
   private autoPause(): void {
@@ -481,8 +592,58 @@ class Game {
     this.switchSeen = false;
   }
 
+  private startMission(def: MissionDef): void {
+    this.clearMission();
+    this.lesson = null;
+    this.session = null;
+    this.lessonRates = false;
+    this.missionDef = def;
+    this.world.clearColliders();
+    addSceneryColliders(this.world, this.scenery);
+    // Parked targets, sentry towers and jammer masts are solid.
+    const solid = missionColliders(def, this.world);
+    for (const b of solid.boxes) this.world.addBox(b);
+    for (const c of solid.capsules) this.world.addCapsule(c);
+    const assist = this.settings.opsAssist;
+    const mission = new MissionSession(def, this.world, { cameraTilt: this.settings.cameraTilt, assist });
+    this.mission = mission;
+    this.view.setLayout(mission.layout, true);
+    this.view.setMission(mission);
+    if (def.sky && def.sky !== this.appliedSky) {
+      this.appliedSky = def.sky;
+      this.view.setSky(def.sky);
+    }
+    this.rankBefore = rankFor(this.campaign.totalScore()).name;
+    this.lostAt = -1;
+    this.feedLost = false;
+    this.shake = 0;
+    this.configureFlight({
+      quad: def.quad ?? 'freestyle5',
+      mode: assist === 'angle' ? 'angle' : 'acro',
+      trainer: assist === 'limit' ? 55 : 0,
+      rates: this.settings.rates,
+      wind: def.wind ?? CALM,
+      batteryUsed: 0,
+      drain: true,
+      spawn: mission.layout.spawn,
+    });
+    this.say(`Operation ${this.missions.indexOf(def) + 1}: ${def.title}`, 'info', 3.5);
+  }
+
+  /** Take the last operation's objects out of the scene and put the pilot's own sky back. */
+  private clearMission(): void {
+    if (!this.mission) return;
+    this.mission = null;
+    this.view.setMission(null);
+    if (this.appliedSky !== this.settings.sky) {
+      this.appliedSky = this.settings.sky;
+      this.view.setSky(this.settings.sky);
+    }
+  }
+
   private startLesson(l: LessonDef): void {
     const s = l.setup;
+    this.clearMission();
     this.lesson = l;
     this.world.clearColliders();
     addSceneryColliders(this.world, this.scenery);
@@ -505,13 +666,22 @@ class Game {
 
   private startFree(): void {
     const st = this.settings;
+    this.clearMission();
     this.lesson = null;
     this.session = null;
     this.lessonRates = false;
     this.world.clearColliders();
     addSceneryColliders(this.world, this.scenery);
     this.view.setLayout(null, false);
-    const y = this.world.heightAt(FREE_SPAWN.x, FREE_SPAWN.z) + SPAWN_HEIGHT;
+    const place = this.scenery.warzone.places;
+    const starts: Record<string, { x: number; z: number; heading: number }> = {
+      field: FREE_SPAWN,
+      village: { x: place['op.southLaunch']!.x, z: place['op.southLaunch']!.z, heading: 0 },
+      road: { x: place['op.westLaunch']!.x, z: place['op.westLaunch']!.z, heading: -1.3 },
+      roadblock: { x: place['op.extract']!.x, z: place['op.extract']!.z, heading: 1.9 },
+    };
+    const start = starts[st.freeStart] ?? FREE_SPAWN;
+    const y = this.world.heightAt(start.x, start.z) + SPAWN_HEIGHT;
     this.configureFlight({
       quad: st.quad,
       mode: st.freeMode,
@@ -520,7 +690,7 @@ class Game {
       wind: st.freeWind > 0 ? { speed: st.freeWind, heading: 0.6, gust: st.freeWind > 2.8 ? 0.45 : 0.15 } : CALM,
       batteryUsed: 0,
       drain: st.freeBattery,
-      spawn: { ...FREE_SPAWN, y },
+      spawn: { ...start, y },
     });
     this.view.setPilotPosition(this.pilot.x, this.pilot.y, this.pilot.z);
   }
@@ -529,6 +699,7 @@ class Game {
     if (!this.flightActive) return;
     this.flightActive = false;
     this.session = null;
+    this.clearMission();
     this.finishAt = -1;
     this.audio.silence();
     this.view.setLayout(null, false);
@@ -570,9 +741,11 @@ class Game {
         if (esc || p) this.resume();
         break;
       case 'briefing':
+      case 'mbrief':
       case 'free':
       case 'checklist':
       case 'debrief':
+      case 'mdebrief':
         if (esc) this.showMenu();
         break;
       case 'settings':
@@ -648,22 +821,25 @@ class Game {
   private fly(dt: number, inp: InputFrame): void {
     const quad = this.quad;
     const session = this.session;
+    const mission = this.mission;
     const sticks = this.debugSticks ?? inp.sticks;
     quad.fc.setInputRate(Math.max(20, Math.min(360, this.fps)));
 
     if (inp.reset && this.finishAt < 0) {
-      if (this.lesson) this.startLesson(this.lesson);
-      else this.startFree();
+      this.restartFlight();
       return;
     }
-    this.handleArming(inp);
+    // A lost drone cannot be armed again; wait for the next one.
+    if (!(mission && mission.awaitingRespawn)) this.handleArming(inp);
 
     const n = this.stepper.advance(dt);
     for (let i = 0; i < n; i++) {
       quad.step(TICK, sticks, this.world);
       if (session) session.step(TICK, quad, sticks);
+      if (mission) mission.step(TICK, quad, sticks);
       this.history.push(quad.pos, quad.quat);
     }
+    if (mission) this.missionEvents(mission);
     if (quad.armed) this.flightTime += dt;
     this.fade = Math.min(1, this.fade + dt * 2.5);
 
@@ -679,6 +855,32 @@ class Game {
       this.placeQuad(p.x, p.y, p.z, p.heading, used);
       session.notifyRespawn();
       this.fade = 0;
+    }
+
+    // ----- campaign: the next drone, and the end of the operation
+    if (mission && mission.awaitingRespawn) {
+      if (this.lostAt < 0) this.lostAt = this.clock;
+      if (this.clock - this.lostAt > 1.8) {
+        const p = mission.respawnPose();
+        this.placeQuad(p.x, p.y, p.z, p.heading, 0);
+        mission.notifyRespawn();
+        this.fade = 0;
+        this.feedLost = false;
+        this.lostAt = -1;
+      }
+    }
+    if (mission && mission.result && this.finishAt < 0) {
+      this.campaign.record(mission.result);
+      this.finishAt = this.clock + 2.4;
+      if (mission.result.completed) {
+        this.audio.beep(1047, 0.12, 0.1);
+        this.audio.beep(1568, 0.3, 0.1);
+      }
+    }
+    if (mission && this.finishAt >= 0 && this.clock >= this.finishAt) {
+      quad.disarm();
+      this.showMissionDebrief();
+      return;
     }
 
     // ----- end of a lesson run
@@ -718,6 +920,51 @@ class Game {
     }
   }
 
+  /** Turn what happened in the operation this frame into pictures, sound and messages. */
+  private missionEvents(mission: MissionSession): void {
+    const quad = this.quad;
+    for (const e of mission.events) {
+      switch (e.type) {
+        case 'explosion': {
+          // A big blast leaves the target burning.
+          this.view.explode(e.x, e.y, e.z, e.big, e.big);
+          const d = Math.hypot(e.x - quad.pos.x, e.y - quad.pos.y, e.z - quad.pos.z);
+          this.audio.boom(d);
+          this.shake = Math.max(this.shake, Math.max(0, 1 - d / 90) * (e.big ? 1 : 0.6));
+          break;
+        }
+        case 'tagged':
+          this.audio.beep(1568, 0.1, 0.1);
+          break;
+        case 'checkpoint':
+          this.audio.beep(1320, 0.06, 0.08);
+          break;
+        case 'delivered':
+          this.audio.beep(1175, 0.14, 0.1);
+          break;
+        case 'score':
+          this.say(`+${e.points}  ${e.text}`, 'good', 1.8);
+          break;
+        case 'spotted':
+          this.say('A sentry has you. Get behind something', 'warn', 3);
+          this.audio.beep(440, 0.25, 0.12);
+          break;
+        case 'stage':
+          this.say(mission.hud.objectiveText, 'info', 3);
+          this.audio.beep(988, 0.1, 0.1);
+          break;
+        case 'droneLost':
+          this.lostAt = this.clock;
+          // A drone that is destroyed or jammed sends no more picture.
+          this.feedLost = e.reason === 'strike' || e.reason === 'shotDown' || e.reason === 'jammed';
+          quad.disarm();
+          if (e.reason !== 'strike') this.say(LOSS_TEXT[e.reason], 'bad', 2.5);
+          break;
+      }
+    }
+    mission.events.length = 0;
+  }
+
   /** Is the ground between the pilot and the quad? Checked a few times a second. */
   private terrainBlocksLink(): boolean {
     const a = this.pilot;
@@ -735,9 +982,16 @@ class Game {
     const quad = this.quad;
     const hf = this.hf;
     const result = this.session?.result;
+    const ops = this.mission?.result;
     if (result) {
       hf.status = result.completed ? 'RUN COMPLETE' : (result.failReason ?? 'RUN ENDED').toUpperCase();
       hf.statusKind = result.completed ? 'info' : 'warn';
+    } else if (ops) {
+      hf.status = ops.completed ? 'OPERATION COMPLETE' : (ops.failReason ?? 'OPERATION FAILED').toUpperCase();
+      hf.statusKind = ops.completed ? 'info' : 'warn';
+    } else if (this.mission?.awaitingRespawn) {
+      hf.status = this.feedLost ? 'NO SIGNAL\nNEXT DRONE LAUNCHING' : 'DRONE LOST\nNEXT DRONE LAUNCHING';
+      hf.statusKind = 'warn';
     } else if (quad.crashed) {
       const why = quad.crashReason === 'battery' ? 'BATTERY EMPTY' : 'CRASHED';
       hf.status = this.session?.awaitingRespawn ? why : `${why}\n${inp.source === 'keyboard' ? 'R' : 'RESET'} TO GO AGAIN`;
@@ -761,7 +1015,12 @@ class Game {
     }
   }
 
-  private marker(i: 0 | 1, target: Vec3 | null): void {
+  /**
+   * Put HUD marker `i` on a point in the world, or pin it to the edge of the
+   * view in the direction the pilot must turn. `edge` false hides it instead
+   * when it is off screen.
+   */
+  private marker(i: number, target: Vec3 | null, kind = 'target', text = '', progress = 0, edge = true): void {
     if (!target) {
       this.hud.setMarker(i, false);
       return;
@@ -771,31 +1030,30 @@ class Game {
     const w = window.innerWidth;
     const h = window.innerHeight;
     const m = 34;
-    let on = p.visible && p.x >= m && p.x <= w - m && p.y >= m && p.y <= h - m;
+    const on = p.visible && p.x >= m && p.x <= w - m && p.y >= m && p.y <= h - m;
     let x = p.x;
     let y = p.y;
-    // The look-ahead marker is only a hint: off screen it would just be clutter.
-    if (!on && i === 1) {
-      this.hud.setMarker(1, false);
-      return;
-    }
     if (!on) {
-      // Pin it to the edge of the view, in the direction the pilot must turn.
+      if (!edge) {
+        this.hud.setMarker(i, false);
+        return;
+      }
       const dx = x - w / 2;
       const dy = y - h / 2;
       const k = Math.min((w / 2 - m) / Math.max(1e-6, Math.abs(dx)), (h / 2 - m) / Math.max(1e-6, Math.abs(dy)));
       x = w / 2 + dx * k;
       y = h / 2 + dy * k;
-      on = false;
     }
     const q = this.quad.pos;
     const d = Math.hypot(target.x - q.x, target.y - q.y, target.z - q.z);
-    this.hud.setMarker(i, true, x, y, on, i === 0 ? `${d < 10 ? d.toFixed(1) : Math.round(d)} m` : '');
+    const dist = `${d < 10 ? d.toFixed(1) : Math.round(d)} m`;
+    this.hud.setMarker(i, true, x, y, on, text ? `${text}  ${dist}` : dist, kind, progress);
   }
 
   private drawFlight(dt: number, inp: InputFrame): void {
     const quad = this.quad;
     const session = this.session;
+    const mission = this.mission;
     const fs = this.fs;
     const flying = this.state === 'flying';
     const fpv = this.viewMode === 'fpv';
@@ -815,6 +1073,11 @@ class Game {
     const range = Math.max(0, Math.min(1, (quad.pos.distanceTo(this.pilot) - 320) / 480));
     const base = this.lesson?.setup.linkNoise ?? 0;
     fs.linkNoise = Math.min(1, base * (0.8 + 0.2 * Math.sin(this.clock * 1.7)) + range * 0.8 + this.occlusion * 0.45);
+    // Jammers eat the picture; a destroyed drone sends none at all.
+    if (mission) fs.linkNoise = Math.max(fs.linkNoise, (1 - mission.ops.signal) * 0.95);
+    if (this.feedLost) fs.linkNoise = 1;
+    fs.shake = this.shake;
+    this.shake = Math.max(0, this.shake - dt * 1.5);
 
     fs.propAngle = quad.propAngle;
     fs.motorOmega = quad.motorOmega;
@@ -822,7 +1085,7 @@ class Game {
     fs.time = this.clock;
     fs.dt = dt;
     fs.fade = flying ? this.fade : 1;
-    fs.course = session ? session.hud : null;
+    fs.course = session ? session.hud : mission ? mission.hud : null;
     fs.wind = this.world.windConfig;
     fs.ghost = session && session.ghostPose(this.ghostPos, this.ghostQuat) ? this.ghost : null;
     this.view.render(fs);
@@ -845,15 +1108,28 @@ class Game {
     hf.showSticks = this.settings.showSticks;
     hf.fps = this.fps;
     hf.lowFps = this.lowFpsTime > 3;
-    hf.task = session ? session.hud : null;
+    hf.task = session ? session.hud : mission ? mission.hud : null;
+    hf.countCrashes = mission === null;
     const sm = session?.hud.message ?? null;
     if (this.toast && this.clock > this.toastUntil) this.toast = null;
-    hf.toast = sm ? sm : this.toast;
+    // In an operation the game's own messages (points, warnings) come first.
+    hf.toast = mission ? (this.toast ?? mission.hud.message) : sm ? sm : this.toast;
     this.hud.update(hf);
+    this.hud.updateOps(mission && !mission.result ? mission.ops : null);
 
-    const guides = this.lesson?.setup.guides === true;
-    this.marker(0, guides && session ? session.hud.target : null);
-    this.marker(1, guides && session ? session.hud.nextTarget : null);
+    if (mission) {
+      const list: OpsMarker[] = mission.result || mission.awaitingRespawn ? [] : mission.ops.markers;
+      for (let i = 0; i < MAX_MARKERS; i++) {
+        const mk = list[i];
+        if (mk) this.marker(i, mk, mk.kind, mk.label, mk.progress);
+        else this.hud.setMarker(i, false);
+      }
+    } else {
+      const guides = this.lesson?.setup.guides === true;
+      this.marker(0, guides && session ? session.hud.target : null);
+      this.marker(1, guides && session ? session.hud.nextTarget : null, 'next', '', 0, false);
+      for (let i = 2; i < MAX_MARKERS; i++) this.hud.setMarker(i, false);
+    }
 
     const hintKey = `${inp.source}|${inp.armSwitch !== null}`;
     if (hintKey !== this.lastHintKey) {
@@ -884,13 +1160,14 @@ class Game {
   private drawAttract(dt: number): void {
     const fs = this.fs;
     const t = this.clock;
-    const a = t * 0.11;
-    const r = 46;
-    const x = -6 + r * Math.cos(a);
-    const z = -18 + r * Math.sin(a);
-    fs.pos.set(x, this.world.heightAt(x, z) + 9 + 1.5 * Math.sin(t * 0.3), z);
+    // A slow circle over the ruined village.
+    const a = t * 0.085;
+    const r = 78;
+    const x = -232 + r * Math.cos(a);
+    const z = -262 + r * Math.sin(a);
+    fs.pos.set(x, this.world.heightAt(x, z) + 24 + 2 * Math.sin(t * 0.3), z);
     // Heading along the direction of travel, banked into the turn.
-    this.euler.set(-0.1, Math.PI - a, -0.22, 'YXZ');
+    this.euler.set(-0.1, Math.PI - a, -0.2, 'YXZ');
     fs.quat.setFromEuler(this.euler);
     for (let i = 0; i < 4; i++) this.attractAngles[i] = (this.attractAngles[i]! + dt * 1700) % (Math.PI * 2);
     fs.propAngle = this.attractAngles;
@@ -928,11 +1205,44 @@ class Game {
     return this.session ? this.session.result : null;
   }
 
-  /** Start a lesson or free flight directly (used by the browser smoke test). */
-  debugStart(lessonId: string | null): void {
-    const l = lessonId ? lessonById(lessonId) : undefined;
+  /** Start a lesson, an operation or free flight directly (used by the browser checks). */
+  debugStart(id: string | null): void {
+    const l = id ? lessonById(id) : undefined;
+    const m = id ? this.missions.find((q) => q.id === id) : undefined;
     if (l) this.startLesson(l);
+    else if (m) this.startMission(m);
     else this.startFree();
+  }
+
+  /** Put the quad in the air at a point, armed and hovering, facing `headingDeg` with the nose `pitchDeg` up. */
+  debugTeleport(x: number, agl: number, z: number, headingDeg: number, pitchDeg = 0): void {
+    const q = this.quad;
+    q.reset(x, this.world.heightAt(x, z) + agl, z, (headingDeg * Math.PI) / 180);
+    q.quat.multiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), (pitchDeg * Math.PI) / 180));
+    q.armed = true;
+    q.motorOmega.fill(Math.sqrt((q.params.mass * 9.80665) / 4 / (q.params.maxThrust / q.params.maxOmega ** 2)));
+    q.fc.engageAirmode();
+    this.history.reset(q.pos, q.quat);
+  }
+
+  get debugMission(): unknown {
+    const m = this.mission;
+    if (!m) return null;
+    return {
+      stage: m.hud.objectiveIndex,
+      text: m.hud.objectiveText,
+      progress: m.hud.progressText,
+      score: m.ops.score,
+      drones: m.ops.dronesLeft,
+      exposure: m.ops.exposure,
+      seen: m.ops.seen,
+      signal: m.ops.signal,
+      targets: m.targets.map((t) => ({ id: t.def.id, kind: t.def.kind, x: t.x, y: t.y, z: t.z, heading: t.heading, done: t.done, progress: t.progress })),
+      gates: m.layout.gates.map((g) => ({ x: g.cx, y: g.cy, z: g.cz, ground: g.ground })),
+      launch: m.layout.spawn,
+      lookouts: m.def.lookouts,
+      result: m.result,
+    };
   }
 
   get debugState(): { state: State; armed: boolean; crashed: boolean; agl: number; fps: number; phase: string | null } {

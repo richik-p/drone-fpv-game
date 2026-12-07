@@ -367,6 +367,146 @@ button {
   color: #241204;
 }
 
+/* tabs above the mission and lesson lists, and segmented choices */
+.tabs,
+.seg {
+  display: flex;
+  gap: 2px;
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  padding: 3px;
+  flex: none;
+  flex-wrap: wrap;
+}
+
+.tab {
+  flex: 1;
+  padding: 8px 12px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.tab:hover {
+  background: rgba(255, 255, 255, 0.08);
+}
+
+.tab.on {
+  background: var(--signal);
+  color: #170a00;
+}
+
+.tab small {
+  font-family: var(--font-data);
+  font-size: 11px;
+  opacity: 0.8;
+}
+
+.stars {
+  font-size: 15px;
+  letter-spacing: 0.1em;
+  color: rgba(160, 184, 204, 0.35);
+  white-space: nowrap;
+}
+
+.stars b {
+  color: var(--gold);
+  font-weight: 400;
+}
+
+.stars.big {
+  font-size: 34px;
+  line-height: 1;
+}
+
+.rank {
+  flex: none;
+  display: flex;
+  gap: var(--s4);
+  align-items: center;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-left: 3px solid var(--gold);
+  border-radius: 8px;
+  padding: var(--s3) var(--s4);
+}
+
+.rank-name {
+  font-size: 20px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.rank-bar {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.rank-bar .progress > i {
+  background: var(--gold);
+}
+
+.opmap {
+  width: 100%;
+  aspect-ratio: 16 / 10;
+  display: block;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: #16241b;
+}
+
+.legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 14px;
+  font-family: var(--font-data);
+  font-size: 11px;
+  color: var(--ink-dim);
+}
+
+.lg::before {
+  content: '';
+  display: inline-block;
+  width: 9px;
+  height: 9px;
+  margin-right: 5px;
+  border-radius: 50%;
+  background: currentColor;
+  vertical-align: -1px;
+}
+
+.lg.launch::before {
+  color: #fff;
+}
+
+.lg.route::before {
+  color: var(--signal);
+}
+
+.lg.strike::before {
+  color: var(--bad);
+}
+
+.lg.drop::before {
+  color: var(--ok);
+}
+
+.lg.sentry::before {
+  color: var(--bad);
+  background: transparent;
+  border: 1px dashed currentColor;
+}
+
+.lg.jammer::before {
+  color: #c03cff;
+}
+
 /* ------------------------------------------------------------------ cards (briefing, debrief, settings) */
 
 .card {
@@ -895,7 +1035,7 @@ input[type='checkbox'] {
   will-change: transform;
 }
 
-.marker.next {
+.marker.k-next {
   width: 26px;
   height: 26px;
   margin: -13px 0 0 -13px;
@@ -906,6 +1046,115 @@ input[type='checkbox'] {
 .marker.off {
   border-radius: 4px;
   border-style: dashed;
+}
+
+/* campaign markers: one colour per kind of task */
+.marker.k-tag {
+  border-color: var(--signal);
+}
+
+.marker.k-strike {
+  border-color: var(--bad);
+  border-radius: 5px;
+}
+
+.marker.k-drop {
+  border-color: var(--ok);
+}
+
+.marker.k-home {
+  border-color: #fff;
+}
+
+.marker.k-checkpoint {
+  border-color: var(--signal);
+  width: 34px;
+  height: 34px;
+  margin: -17px 0 0 -17px;
+}
+
+/* a mark in progress fills a ring round the marker */
+.marker.k-tag::after {
+  content: '';
+  position: absolute;
+  inset: -8px;
+  border-radius: 50%;
+  background: conic-gradient(var(--ok) calc(var(--p, 0) * 1turn), transparent 0);
+  -webkit-mask: radial-gradient(farthest-side, transparent calc(100% - 5px), #000 calc(100% - 4px));
+  mask: radial-gradient(farthest-side, transparent calc(100% - 5px), #000 calc(100% - 4px));
+}
+
+.ops {
+  position: absolute;
+  top: 3%;
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  gap: clamp(12px, 2.4vw, 34px);
+  align-items: baseline;
+  color: #fff;
+  font-size: clamp(12px, 1.35vw, 18px);
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+  text-shadow:
+    1px 0 0 #000,
+    -1px 0 0 #000,
+    0 1px 0 #000,
+    0 -1px 0 #000,
+    0 0 6px rgba(0, 0, 0, 0.7);
+}
+
+.ops b {
+  color: var(--signal);
+  font-weight: 700;
+}
+
+.meter {
+  position: absolute;
+  top: 8%;
+  left: 50%;
+  transform: translateX(-50%);
+  width: min(280px, 44vw);
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  align-items: center;
+}
+
+.meter .lbl {
+  font-size: 11px;
+  letter-spacing: 0.14em;
+  color: var(--warn);
+  text-shadow: 0 0 4px #000, 0 0 2px #000;
+}
+
+.meter .track {
+  width: 100%;
+  height: 8px;
+  background: rgba(0, 0, 0, 0.5);
+  border: 1px solid rgba(255, 255, 255, 0.55);
+}
+
+.meter .track > i {
+  display: block;
+  height: 100%;
+  width: 0;
+  background: var(--warn);
+}
+
+.meter.hot .track > i {
+  background: var(--bad);
+}
+
+.meter.hot .lbl {
+  color: var(--bad);
+}
+
+.osd.link {
+  left: 5%;
+  top: 15%;
 }
 
 .marker > span {

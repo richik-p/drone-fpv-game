@@ -201,6 +201,8 @@ interface Emitter {
   due: number;
   speed: number;
   fireDue: number;
+  /** Added by a mission; removed when it ends. */
+  temporary: boolean;
 }
 
 export class Effects {
@@ -217,15 +219,27 @@ export class Effects {
     this.smoke = new Layer(520, false, map);
     this.glow = new Layer(220, true, map);
     this.group.add(this.smoke.mesh, this.glow.mesh);
-    for (const src of sources) {
-      const speed = 2.4 + src.size * 0.32;
-      const life = src.height / speed;
-      // Enough puffs that they overlap into one column.
-      const count = Math.max(16, Math.min(46, Math.round(src.height / 2.3)));
-      this.emitters.push({ src, every: life / count, due: 0, speed, fireDue: 0 });
-    }
+    for (const src of sources) this.emitters.push(this.emitter(src, false));
     // Run the columns in so they are standing when the game starts.
     for (let i = 0; i < 520; i++) this.advance(0.25);
+  }
+
+  private emitter(src: SmokeSource, temporary: boolean): Emitter {
+    const speed = 2.4 + src.size * 0.32;
+    const life = src.height / speed;
+    // Enough puffs that they overlap into one column.
+    const count = Math.max(16, Math.min(46, Math.round(src.height / 2.3)));
+    return { src, every: life / count, due: 0, speed, fireDue: 0, temporary };
+  }
+
+  /** Start something burning (a target that has just been hit). */
+  ignite(x: number, y: number, z: number): void {
+    this.emitters.push(this.emitter({ x, y, z, size: 2.4, height: 55, fire: true }, true));
+  }
+
+  /** Put out everything a mission set alight. */
+  extinguish(): void {
+    for (let i = this.emitters.length - 1; i >= 0; i--) if (this.emitters[i]!.temporary) this.emitters.splice(i, 1);
   }
 
   /** Brightness of sun and sky on the smoke (linear RGB). */
