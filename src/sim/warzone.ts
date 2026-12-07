@@ -821,6 +821,7 @@ export function buildWarzone(world: World, seed = 7): Warzone {
     return { x: px + lx * Math.cos(yaw) + lz * Math.sin(yaw), z: pz - lx * Math.sin(yaw) + lz * Math.cos(yaw) };
   };
   const SITES: Record<string, [number, number, number]> = {
+    garages: [-300, -227, yA],
     warehouse: [-142, -212, yB],
     block: [-203, -292, yB],
     station: [-214, -222, yB],
@@ -864,6 +865,34 @@ export function buildWarzone(world: World, seed = 7): Warzone {
   spot('op.extract', ex, undefined, 7);
   wz.places.convoyStop = pointOnPath(MAIN_ROAD, sCp + 26);
   wz.clearings.push({ x: 372, z: 168, r: 30 });
+
+  // Spots inside buildings, under the water tower and on the track. Nothing
+  // grows there, so they are named without a clearing of their own: a new
+  // clearing would move every tree planted after it.
+  const indoors = (name: string, at: { x: number; z: number }, heading?: number): void => {
+    wz.places[name] = heading === undefined ? { x: at.x, z: at.z } : { x: at.x, z: at.z, heading };
+  };
+  // Things kept indoors stand clear of the outside walls, for two reasons in
+  // the mission rules. A mark is checked for a clear view only up to about
+  // 3 m short of the target (4 m for a long vehicle), so anything nearer a
+  // wall than that could be marked through it. And a crash within 1.2 m of a
+  // target counts as a hit, so a target against a wall could be hit from the
+  // wrong side of it.
+  // A car in the middle lock-up, nose to the street. Seen only through its two doors.
+  indoors('op.garageCar', local('garages', 0, 0.3), yA);
+  // Stores at the back of the right-hand lock-up, the one with the fallen roof.
+  indoors('op.garageStores', local('garages', 4.5, 0.9), yA);
+  // Stores on the ground floor of the big block, in the hall west of the archway, between two columns.
+  indoors('op.blockStores', local('block', -10, 0.3), yB + 0.3);
+  // A car left inside the archway of the big block.
+  indoors('op.archCar', local('block', -2, 0.6), yB);
+  // A fuel bowser inside the warehouse, just north of the lane and short of the east door.
+  indoors('op.wareBowser', local('warehouse', 7.4, -1.6), headingAlong(Math.cos(yB), -Math.sin(yB)));
+  // The patch of bare ground between the legs of the water tower.
+  indoors('op.towerDrop', local('tower', 0, 0));
+  // On the dirt track south-east of the warehouse.
+  const td = pointOnPath(BASE_TRACK, 80);
+  indoors('op.trackDrop', { x: td.x, z: td.z });
 
   wz.smokes.push({ x: hulk.x, y: world.heightAt(hulk.x, hulk.z) + 1.8, z: hulk.z, size: 2.6, height: 70, fire: true });
   wz.smokes.push({ x: burning.x, y: world.heightAt(burning.x, burning.z) + 2, z: burning.z, size: 3.2, height: 95, fire: true });
