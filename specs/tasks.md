@@ -114,7 +114,7 @@ Plan and the owner's decisions: `telemetry-plan.md`.
 | | ID | Task | Serves | Done when |
 | --- | --- | --- | --- | --- |
 | [x] | T-59 | Phase 0: recorder for every flight, run file format, exact re-fly, replay screen, save to a file | R-50 to R-53 | 14 tests; `tools/replay-test.cjs` passes |
-| [~] | T-60 | Phase 1: username, upload to the lab's database, public leaderboard | R-54 to R-58 | Built and shipped on the game's side; 25 tests; browser run against a stand-in passes. **Waiting on the owner:** run `supabase/schema.sql` in the Supabase SQL editor. Then `LIVE=1 node tools/upload-test.cjs` checks the real database |
+| [x] | T-60 | Phase 1: username, upload to the lab's database, public leaderboard | R-54 to R-58 | 25 tests; browser run against a stand-in; then against the real database after the owner ran `supabase/schema.sql` (`LIVE=1 node tools/upload-test.cjs` passes) |
 | [ ] | T-61 | Phase 3: export for training (flying only, no strike stages), re-fly check, data sheet | plan | After real uploads exist |
 
 ## Log
@@ -152,3 +152,4 @@ Plan and the owner's decisions: `telemetry-plan.md`.
 - 2026-12-07 — Reported by the workers and not fixed: the tree-drawing pass was not started (T-57); tree shake and sparks were not seen in a still picture; the new sounds have not been heard by anyone; the water's extra cost is the same on every quality level; `keyboard-test.cjs` and `radio-test.cjs` were changed for the new settings and not re-run.
 - 2026-12-07 — Owner asked for name-only accounts and stored telemetry as data for drone-training research, and asked for a plan first. Plan written; owner answered (flying from state and how people learn; ethics and consent handled by their lab; public leaderboard; username only). Phase 0 built the same day: recording, exact re-fly, replay, save to file. Measured file size is about three times the plan's estimate (see the plan, 9a).
 - 2026-12-07 — Owner created the Supabase project and sent its address and public key. Phase 1 built: database script with tested access rules, pilot name screen, upload queue, leaderboard. Not yet run against the real database: its tables do not exist until the owner runs the script.
+- 2026-12-07 — Owner ran the database script. Every request the game makes was tried against the real project by hand and then from a browser: accepted where it should be, without effect where it must not be. Phase 1 is live. Test pilots `zz-test-...` are in the database for the owner to delete.

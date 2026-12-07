@@ -1,9 +1,8 @@
 # Plan: pilot accounts, flight telemetry and replay
 
-Status: **phase 0 shipped. Phase 1 built and shipped on the game's side
-(2026-12-07); it starts working when the owner has run `supabase/schema.sql`
-in their Supabase project. Until then flights of named pilots wait in the
-browser.**
+Status: **phases 0 and 1 are live (2026-12-07).** The owner ran
+`supabase/schema.sql`; the game sends flights to the real database and reads
+the leaderboard from it. Next: phase 3, the export for training.
 Requested by the owner on 2026-12-07: name-only accounts, a store of each
 player's control inputs, replay of a run for the player, and the same data
 kept "for ourselves" as input for drone-training work later.
@@ -268,9 +267,14 @@ Strike runs are still recorded for the player's own replay and score.
   operation sent with the right rows and a file that unpacks to that flight;
   no double send; the leaderboard; an offline flight surviving a reload and
   going out when the line is back; "Stop recording".
-- **Not yet checked: the real database.** `LIVE=1 node tools/upload-test.cjs`
-  does that once the script has been run; it writes a pilot named
-  `zz-test-...` and a few flights that can be deleted afterwards.
+- **Checked against the real database** once the owner had run the script:
+  each request the game makes (add a pilot, the same pilot again, a bad name,
+  upload a file, the same file again, add a flight, the same flight again,
+  read the leaderboard) answered as the stand-in does, and each thing the
+  public key must not do had no effect (read a recording back, list files,
+  read, change or delete a flight). Then `LIVE=1 node tools/upload-test.cjs`:
+  a real browser sent a free flight and a completed training flight, and the
+  leaderboard returned the pilot. The test pilots are named `zz-test-...`.
 - Not built: deleting one's own data (by request to the lab), keeping past
   runs to replay later, ghosts of leaderboard runs, the training export.
 

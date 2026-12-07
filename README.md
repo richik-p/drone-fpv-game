@@ -213,15 +213,14 @@ Checked here:
   with real key presses, every menu screen, the whole lesson flow, controller
   setup and a flight with a simulated radio, the campaign (a strike and a
   sentry shoot-down), pictures of a splash, a tree hit, a ground crash and
-  a wall hit, and a recorded flight checked against the live one, replayed
-  and saved to a file. See `tools/`.
+  a wall hit, a recorded flight checked against the live one, replayed and
+  saved to a file, and flights sent to the real database with the
+  leaderboard read back. See `tools/`.
 - The owner has heard the motor sound and the original effects on their own
   machine and found them good.
 
 Not checked:
 
-- **Sending flights to the real database.** It has been run against a
-  stand-in only; the real one needs `supabase/schema.sql` run in it first.
 - **Nobody has played the campaign by hand.** Par times, star thresholds and
   the strength of sentries and jammers are first guesses. Most operations have
   not been completed end to end, though tests show each task is possible.
