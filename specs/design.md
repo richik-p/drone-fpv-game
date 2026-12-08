@@ -42,6 +42,8 @@ tests fly whole missions headlessly.
 | `src/sim/bench.ts` | The figures a build is judged by (spec sheet, seven bars, character) and the comparison behind a part card's gains and costs | params, parts |
 | `src/game/workshop.ts` | Airframe experience and levels, what is open, saved builds, behind a key-value store | parts |
 | `src/ui/workshop.ts` | The workshop screen and the panel that shows what a flight earned | DOM, workshop, bench |
+| `src/render/bench.ts` | The workshop's bench: one drone on a stand, turning, with a camera that moves in on a slot | quadModel |
+| `src/audio/ui.ts` | Sounds of the interface: a card passed, a slot opened, a part fitted or refused, a level gained | Web Audio |
 | `src/training/types.ts` | The data contract between lessons, session, renderer and UI | nothing |
 | `src/training/layout.ts` | Places a lesson's gates, pads and zones on the terrain | world |
 | `src/training/recorder.ts`, `metrics.ts` | Flight recorder and metric calculators | sim types |
@@ -67,7 +69,7 @@ tests fly whole missions headlessly.
 | `src/render/grass.ts` | Grass blades around the camera, sharing the ground-cover shader | world, terrain |
 | `src/render/scenery.ts` | Buildings, containers, silos, windsock | map |
 | `src/render/course.ts` | Gates, pads, hover zones and guidance markers of a lesson | training layout |
-| `src/render/quadModel.ts` | The quad and its ghost | params |
+| `src/render/quadModel.ts` | The quad and its ghost, drawn from a build's parts when there is one; where each slot's part sits on the model | params, parts |
 | `src/render/post.ts` | FPV lens model, lens/link shader, bloom, output | three |
 | `src/render/textures.ts` | Procedural surface textures | three |
 | `src/audio/motors.ts` | Motor and airflow sound from rotor speeds | Web Audio |

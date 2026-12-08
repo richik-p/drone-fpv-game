@@ -161,11 +161,11 @@ Asked for and not done: a pass on how the trees themselves are drawn. "Better re
 | R-67 | Every stock build, blueprint and single-part change can fly: it arms, takes off, holds a hover, answers the stick and lands on the Easy assist. A build that cannot lift itself is refused, with the reason | Tests in the simulation for all of them; the refusal is tested with an invented weight |
 | R-68 | Airframes level by being flown and levels open parts; airframes are opened by what the pilot has done. Nothing is bought, waits on a clock or depends on chance | `tests/workshop.test.ts` |
 | R-69 | Five builds are kept per airframe, with blueprints and finishes; they survive a reload, and stored data that is broken or names parts that no longer exist | Tests |
-| R-70 | The workshop screen: the drone on a bench with a callout on every slot; part cards that say what they gain and cost against the build as it is; bars that preview a change; a test flight | Browser run: `tools/workshop-test.cjs` |
+| R-70 | The workshop screen: the drone on a bench with a callout on every slot; part cards that say what they gain and cost against the build as it is; bars that preview a change; a test flight | Browser run: `tools/workshop-test.cjs` (locked parts refused, parts fitted by clicking cards, the preview on the bars, the build kept over a reload, a test flight); `tools/workshop-shot.cjs` checks the layout at three window sizes |
 | R-71 | Functional parts take effect in flight: toughness, GPS position hold on the Easy assist, a camera that marks from further, a cargo hook that delivers from a hover, picture range and lateness by link | Tests for each, in the simulation and the mission logic |
 | R-72 | A flight on a build is recorded with its parts and the flight model's numbers it came to, re-flies exactly from them even after the catalogue changes, and is named in the database row and the export without a change to the database | Tests on all five airframes, with the catalogue altered between flying and re-flying |
 | R-73 | Parts respect the content limits below: nothing that is or carries a weapon, and link parts are rules of the game with no real radio or jamming figures | A test on the catalogue's words; review |
-| R-74 | The drone that is drawn, and its sound, follow the build | Browser run; screenshots |
+| R-74 | The drone that is drawn, and its sound, follow the build | `tools/bench-shot.cjs`: screenshots of every airframe and of loaded builds, looked at. The sound's pitch follows the blade count in code; nobody has listened to it |
 
 ### Content limits
 

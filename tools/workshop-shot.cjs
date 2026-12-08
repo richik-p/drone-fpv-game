@@ -164,7 +164,7 @@ const path = require('path');
     await page.hover('.ws-card.locked >> nth=0');
     await shot(page, 'new-02-slot-locked');
     const before = await page.locator('.ws-card.fitted .ws-card-name').textContent();
-    await page.click('.ws-card.locked >> nth=0');
+    await page.click('.ws-card.locked >> nth=0', { force: true });
     await page.waitForTimeout(100);
     check((await page.locator('.ws-card.fitted .ws-card-name').textContent()) === before, 'a locked part cannot be fitted');
     await esc(page);

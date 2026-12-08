@@ -716,7 +716,7 @@ export class WorkshopScreen {
 
     this.characterWord.textContent = now.character;
     this.characterWord.className = `ws-char-word c-${now.character.toLowerCase().replace(' ', '-')}`;
-    this.characterLine.textContent = previewing && now.character !== base.character ? `Now ${base.character.toLowerCase()}. ${CHARACTER_LINES[now.character]}` : CHARACTER_LINES[now.character];
+    this.characterLine.textContent = previewing && now.character !== base.character ? `With this part (it is ${base.character.toLowerCase()} now). ${CHARACTER_LINES[now.character]}` : CHARACTER_LINES[now.character];
 
     for (const k of BAR_ORDER) {
       const row = this.bars[k];
