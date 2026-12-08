@@ -17,6 +17,7 @@ import { Grass } from './grass';
 import { OpsView } from './ops';
 import { lensModel, PostChain, projectThroughLens, type LensModel } from './post';
 import { Props } from './props';
+import { Bench, BENCH_VFOV } from './bench';
 import { QuadModel } from './quadModel';
 import type { QuadLook, SlotId } from '../sim/parts';
 import { Structures, Windsock } from './scenery';
@@ -77,7 +78,10 @@ export interface FrameState {
   shake: number;
 }
 
-const BENCH_SLOTS: SlotId[] = ['motors', 'props', 'battery', 'arms', 'guard', 'video', 'aerial', 'avionics', 'payload'];
+/** The bench has no weather. */
+const BENCH_WIND: WindConfig = { speed: 0, heading: 0, gust: 0 };
+/** Half-width of the sun's shadow box round the bench (m): small, so a drone's shadow has its props in it. */
+const BENCH_SHADOW = 2.4;
 const tmpV = new THREE.Vector3();
 const tmpQ = new THREE.Quaternion();
 const tmpE = new THREE.Euler();
@@ -118,9 +122,16 @@ export class GameView {
   private readonly look = { damage: 0, seed: 0, smoking: false };
   /** 0..1: how far the third-person camera has drawn back to look at a wreck. */
   private wreckView = 0;
+  /** The workshop's bench, and whether it is what is being drawn. */
+  private readonly bench = new Bench();
+  private benchOn = false;
+  private benchPlaced = false;
+  private benchLens: LensModel | null = null;
+  private readonly scenery: Scenery;
 
   constructor(canvas: HTMLCanvasElement, world: World, scenery: Scenery, params: QuadParams, quality: QualityName) {
     this.world = world;
+    this.scenery = scenery;
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: false, powerPreference: 'high-performance', stencil: false });
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
@@ -269,36 +280,150 @@ export class GameView {
   }
 
   // ------------------------------------------------------------------ the workshop's bench
-  // CONTRACT (stubs): the workshop screen shows one drone, still, close up, and
-  // turns it. These are the calls the game makes; see specs/workshop-plan.md.
+  // The workshop screen shows one drone, still, close up, and turns it. These
+  // are the calls the game makes; the bench itself is in bench.ts.
 
-  /** The build on the bench. Called whenever the shown build changes, previews included, so it must be cheap to call often. */
-  benchShow(_params: QuadParams, _look: QuadLook): void {}
+  /** The build on the bench. Called whenever the shown build changes, previews included: the same build again costs nothing. */
+  benchShow(params: QuadParams, look: QuadLook): void {
+    this.bench.show(params, look);
+  }
 
   /** Bring a slot's part to the front and move in on it; null for the whole drone. */
-  benchFocus(_slot: SlotId | null): void {}
+  benchFocus(slot: SlotId | null): void {
+    this.bench.setFocus(slot);
+  }
 
   /** Turn the drone by a drag, in CSS pixels. */
-  benchOrbit(_dx: number, _dy: number): void {}
+  benchOrbit(dx: number, dy: number): void {
+    this.bench.orbit(dx, dy);
+  }
 
   /** Move in (negative) or out (positive), in wheel notches. */
-  benchZoom(_delta: number): void {}
+  benchZoom(delta: number): void {
+    this.bench.zoomBy(delta);
+  }
 
   /** A part was fitted to this slot: a short flourish on it. */
-  benchPulse(_slot: SlotId): void {}
+  benchPulse(slot: SlotId): void {
+    this.bench.pulse(slot);
+  }
 
-  /** Where a slot's part is on screen, in CSS pixels from the top left of the canvas. `visible` is false when it is behind the drone or off screen. */
+  /** Where a slot's part is on screen, in CSS pixels from the top left of the canvas. `visible` is false when it is off screen or nothing is on the bench. */
   benchAnchor(slot: SlotId, out: { x: number; y: number; visible: boolean }): void {
-    // Placeholder until the bench is drawn: the slots in a ring round the middle of the screen.
-    const i = BENCH_SLOTS.indexOf(slot);
-    const a = (i / BENCH_SLOTS.length) * Math.PI * 2 - Math.PI / 2;
-    out.x = this.width / 2 + Math.cos(a) * this.width * 0.12;
-    out.y = this.height / 2 + Math.sin(a) * this.height * 0.16;
-    out.visible = true;
+    if (!this.benchOn || !this.bench.anchor(slot, tmpV)) {
+      out.x = this.width / 2;
+      out.y = this.height / 2;
+      out.visible = false;
+      return;
+    }
+    this.project(tmpV.x, tmpV.y, tmpV.z, out);
+    if (out.x < 0 || out.y < 0 || out.x > this.width || out.y > this.height) out.visible = false;
   }
 
   /** Draw the bench instead of a flight. */
-  renderBench(_dt: number, _time: number): void {}
+  renderBench(dt: number, time: number): void {
+    if (!this.benchOn) this.enterBench();
+    const cam = this.camera;
+    // A resize or a change of settings puts the flight lens back: take the bench's again.
+    const aspect = this.width / this.height;
+    if (this.lens !== this.benchLens || this.benchLens.aspect !== aspect) {
+      const fovH = (2 * Math.atan(Math.tan((BENCH_VFOV * Math.PI) / 360) * aspect) * 180) / Math.PI;
+      this.benchLens = lensModel(fovH, 0, aspect);
+      this.lens = this.benchLens;
+      cam.aspect = aspect;
+      cam.fov = this.lens.renderVFov;
+      cam.updateProjectionMatrix();
+    }
+    // The same for the shadows: a change of quality gives the sun its wide box back.
+    const sh = this.env.sun.shadow;
+    if (sh.camera.right !== BENCH_SHADOW) {
+      sh.camera.left = -BENCH_SHADOW;
+      sh.camera.right = BENCH_SHADOW;
+      sh.camera.top = BENCH_SHADOW;
+      sh.camera.bottom = -BENCH_SHADOW;
+      sh.camera.updateProjectionMatrix();
+      sh.bias = -0.00012;
+      sh.normalBias = 0.0016;
+    }
+
+    // The camera stands with the sun over one shoulder, so the side it sees is the lit one.
+    const sun = this.env.sunDir;
+    this.bench.update(dt, time, cam, Math.atan2(sun.x, sun.z) + 0.85);
+
+    this.env.follow(this.bench.centre, time);
+    this.terrain.update(time, BENCH_WIND);
+    this.trees.update(cam.position, time, BENCH_WIND);
+    this.grass.update(cam.position, time, BENCH_WIND);
+    this.effects.update(dt, BENCH_WIND, cam.position);
+    this.windsock.update(BENCH_WIND, time);
+    this.post.setLens(this.lens, { chromatic: 0, vignette: 0.14, grain: 0.03, noise: 0, fade: 1, time, murk: 0 });
+    this.post.render(dt);
+  }
+
+  /** Stand the bench in the field and put away what belongs to a flight. */
+  private enterBench(): void {
+    this.benchOn = true;
+    if (!this.benchPlaced) {
+      const at = this.benchSite();
+      this.bench.place(at.x, at.y, at.z);
+      this.benchPlaced = true;
+    }
+    this.scene.add(this.bench.group);
+    this.quad.group.visible = false;
+    this.ghost.group.visible = false;
+    this.course.group.visible = false;
+    this.ops.group.visible = false;
+    this.effects.setWreck(0, 0, 0, false);
+  }
+
+  /** Back to flying: called by `render` when the bench was what was last drawn. */
+  private leaveBench(): void {
+    this.benchOn = false;
+    this.scene.remove(this.bench.group);
+    this.bench.clear();
+    this.quad.group.visible = true;
+    this.course.group.visible = true;
+    this.ops.group.visible = true;
+    this.benchLens = null;
+    const sh = this.env.sun.shadow;
+    sh.bias = -0.00025;
+    sh.normalBias = 0.035;
+    this.env.setShadowQuality(this.quality.shadowMap, this.quality.shadowRange);
+    this.updateLens();
+  }
+
+  /**
+   * Where the bench goes: the flattest open ground near the flying field, away
+   * from trees and buildings, with the deck a step above the grass.
+   */
+  private benchSite(): { x: number; y: number; z: number } {
+    const w = this.world;
+    const r = 3.6;
+    let best = { x: 0, z: 40, score: Infinity, top: w.heightAt(0, 40) };
+    for (let x = -72; x <= 72; x += 6) {
+      for (let z = -32; z <= 112; z += 6) {
+        let lo = Infinity;
+        let hi = -Infinity;
+        for (let i = 0; i < 9; i++) {
+          const a = (i / 8) * Math.PI * 2;
+          const k = i === 8 ? 0 : 1;
+          const h = w.heightAt(x + Math.cos(a) * r * k, z + Math.sin(a) * r * k);
+          if (h < lo) lo = h;
+          if (h > hi) hi = h;
+        }
+        if (lo < w.waterLevel + 0.5) continue;
+        let near = Infinity;
+        for (const t of this.treeList) near = Math.min(near, Math.hypot(t.x - x, t.z - z) - t.radius);
+        for (const b of this.scenery.boxes) near = Math.min(near, Math.hypot(b.box.cx - x, b.box.cz - z) - Math.hypot(b.box.hx, b.box.hz));
+        for (const c of this.scenery.cylinders) near = Math.min(near, Math.hypot(c.x - x, c.z - z) - c.radius);
+        if (near < 14) continue;
+        // Flat first; then close to the middle of the field.
+        const score = (hi - lo) * 3 + Math.hypot(x, z - 40) * 0.01;
+        if (score < best.score) best = { x, z, score, top: hi };
+      }
+    }
+    return { x: best.x, y: best.top + 0.3, z: best.z };
+  }
 
   setLayout(layout: ResolvedLayout | null, guides: boolean): void {
     this.course.build(layout, guides);
@@ -348,6 +473,7 @@ export class GameView {
   }
 
   render(f: FrameState): void {
+    if (this.benchOn) this.leaveBench();
     this.quad.group.position.copy(f.pos);
     this.quad.group.quaternion.copy(f.quat);
     this.quad.update(f.propAngle, f.motorOmega, f.armed, f.time);
