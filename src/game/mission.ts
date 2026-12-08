@@ -859,6 +859,11 @@ export class MissionSession implements MissionRuntime {
     this.dronesLost++;
     ops.dronesLeft = Math.max(0, ops.dronesLeft - 1);
     this.hud.crashes = this.dronesLost;
+    // Lost while flying itself back: the return is over.
+    if (this.rescueOn) {
+      this.rescueOn = false;
+      this.events.push({ type: 'rescue', on: false });
+    }
     this.events.push({ type: 'droneLost', reason });
     // A drone that is jammed, shot down or spent falls out of the sky.
     if (quad.armed) quad.disarm();

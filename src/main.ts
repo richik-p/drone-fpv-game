@@ -122,6 +122,8 @@ function newRunId(): string {
 /** Throttle command at which this airframe hovers, 0..1 (thrust goes with the square of the command). */
 /** The sticks of a drone flying itself back (see game/rescue.ts). */
 const RESCUE: Sticks = { roll: 0, pitch: 0, yaw: 0, throttle: 0.5 };
+const RESCUE_HIT = { depth: 0, nx: 0, ny: 0, nz: 0 };
+const RESCUE_LEAF = { depth: 0, radius: 0, nx: 0, ny: 0, nz: 0, tag: -1 };
 
 function hoverThrottle(p: QuadParams): number {
   const command = Math.sqrt((p.mass * 9.80665) / (p.motors.length * p.maxThrust));
@@ -1522,7 +1524,7 @@ class Game {
     if (this.debugSticks && !this.debugSendScripted) this.scripted = true;
     const sticks = this.simSticks;
     // Flying itself back on its GPS: the drone's own sticks take the place of the pilot's, and are what is recorded.
-    if (mission && mission.rescuing) rescueSticks(quad, mission.def.launch, RESCUE);
+    if (mission && mission.rescuing) rescueSticks(quad, mission.def.launch, RESCUE, this.inTheWay);
     const flown = mission && mission.rescuing ? RESCUE : from;
     sticks.roll = Math.fround(flown.roll);
     sticks.pitch = Math.fround(flown.pitch);
@@ -1774,6 +1776,14 @@ class Game {
     }
     return link.digital ? Math.max(0, Math.min(1, (d - range) / (0.4 * range))) * 0.9 : Math.max(0, Math.min(1, (d - range) / (1.5 * range))) * 0.8;
   }
+
+  /** Something a returning drone must not fly into at or near this point: the ground, a wall, a roof, a tree. */
+  private readonly inTheWay = (x: number, y: number, z: number): boolean => {
+    const w = this.world;
+    if (y < w.heightAt(x, z) + 2) return true;
+    if (w.collide(x, y, z, 1.6, RESCUE_HIT, true)) return true;
+    return w.foliage(x, y, z, 1.6, RESCUE_LEAF);
+  };
 
   /** Is the ground between the pilot and the quad? Checked a few times a second. */
   private terrainBlocksLink(): boolean {

@@ -199,7 +199,7 @@ so use it when you are practising for a real quad.
   are kept per airframe, with ready-made blueprints for those who would
   rather not choose. Some parts do things: prop guards survive a knock that
   breaks a bare frame, a GPS makes the Easy assist stop and stay when you let
-  go, a camera marks targets from further away, a cargo hook delivers from a
+  go and flies a jammed drone back out by itself once, a camera marks targets from further away, a cargo hook delivers from a
   hover, more transmitter power keeps the picture clear further out.
   Operations and free flight fly your build; the flight school and the guided
   first flight always fly the reference drone. Details and sources:
@@ -214,7 +214,7 @@ Progress and settings are kept in the browser's local storage on your device.
 
 Checked here:
 
-- 440 automated tests (`npm test`): rate curves, step response, hover point,
+- 447 automated tests (`npm test`): rate curves, step response, hover point,
   top speed, battery endurance, prop wash, ground effect, wind, crash rules,
   frame-rate independence, stick directions, controller mapping, rates import,
   every scoring metric, gate logic, trick detection, progress, a scripted
@@ -233,8 +233,8 @@ Checked here:
   change takes off, hovers and lands; the figures on the bench agree with
   flying the build (thrust on a thrust stand, hover time from the current a
   hover draws); no part beats another of its slot at everything; guards, GPS
-  hold, camera, hook and link do what their cards say; levels, unlocks and
-  saved builds; and a flight on any build re-flies exactly from the numbers
+  hold, GPS return, camera, hook and link do what their cards say; levels,
+  unlocks and saved builds; and a flight on any build re-flies exactly from the numbers
   stored with its recording, even after the catalogue is changed.
 - Browser runs in headless Chromium with software rendering: the tutorial from
   the pad to the landing with every instruction checked, the Easy assist flown
@@ -262,6 +262,10 @@ Not checked:
 - **Nobody has played with the workshop by hand.** How fast levels come, which
   part opens when, and whether any build is simply the best are first guesses.
   The interface sounds have not been heard by anyone.
+- **The GPS return saves a drone from a jammer, not from a sentry.** In
+  Needle it flew itself out and handed back; in Blackout, where a sentry
+  watches the jammer, the returning drone was seen and shot down. Whether
+  that makes the part worth carrying there is untested by a person.
 - **The study link and the stock-only leaderboard have not been used by
   anyone.** The link is checked in a browser run; the stock board is tested
   against a real Postgres, and does not exist in the live database until its
@@ -367,12 +371,18 @@ node tools/airframes-test.cjs shots
 ```
 
 ```bash
+node tools/rescue-test.cjs shots
+```
+
+```bash
 node tools/crash-shot.cjs splash shots
 ```
 
 Each writes screenshots to the folder you name and prints what it saw. Set
 `BASE_URL` to test another address, for example a `vite preview` of the build.
-`airframes-test.cjs` test-flies each of the five airframes from the workshop.
+`airframes-test.cjs` test-flies each of the five airframes.
+`rescue-test.cjs` puts a drone in the jammer of Blackout with and without a
+GPS.
 `workshop-shot.cjs` photographs every state of the workshop screen at three
 window sizes; `bench-shot.cjs` photographs the drone itself, built several
 ways. `crash-shot.cjs` takes a scenario: `water`, `splash`, `splash-fpv`, `tree`,

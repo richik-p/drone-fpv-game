@@ -41,6 +41,7 @@ tests fly whole missions headlessly.
 | `src/sim/parts.ts` | The workshop's catalogue (airframes, slots, parts, blueprints, finishes) and `buildQuad`: parts in, flight model numbers out | params |
 | `src/sim/bench.ts` | The figures a build is judged by (spec sheet, seven bars, character) and the comparison behind a part card's gains and costs | params, parts |
 | `src/game/workshop.ts` | Airframe experience and levels, what is open, saved builds, behind a key-value store | parts |
+| `src/game/rescue.ts` | The sticks of a drone flying itself back on its GPS | controller types |
 | `src/ui/workshop.ts` | The workshop screen and the panel that shows what a flight earned | DOM, workshop, bench |
 | `src/render/bench.ts` | The workshop's bench: one drone on a stand, turning, with a camera that moves in on a slot | quadModel |
 | `src/audio/ui.ts` | Sounds of the interface: a card passed, a slot opened, a part fitted or refused, a level gained | Web Audio |
@@ -305,6 +306,9 @@ response in under 80 ms, and the flight times in R-7.
 | D-52 | The fair board is "the stock five-inch only", a second database view, not a filter on the first | The first view keeps each pilot's one best flight; filtering it would drop a pilot whose best was on a build even though they have stock flights. And "stock" has to mean one aircraft: a stock racer is not a stock five-inch | A client-side filter; "any stock airframe" |
 | D-53 | The game asks for the aircraft column and the stock view and falls back when the database has neither | The owner brings the database up to date when they choose; until then nothing breaks and nothing is passed off as something it is not | Shipping the change dark until the script is run; a flag in the game |
 | D-54 | Pinning a study pilot is a link that sets a value in their browser, marked in every recording | The lab recruits and briefs its pilots elsewhere; a link is what it can hand out. It is not a lock, and says so: the recording's own header is the evidence of what was flown | Accounts with roles; a server-side rule (there is no server) |
+| D-55 | A GPS return is flown through the pilot's own sticks, by the game, on the Easy assist only | The simulation is given sticks and records sticks, so a return flown that way re-flies exactly and needs no second controller. It can only be done where the sticks ask for a tilt and a climb, which is the Easy assist; in rate modes the drone is lost as before | A second flight mode inside the controller (changes the controller mid-recording); teleporting the drone home |
+| D-56 | The stretch a drone flies itself is marked in the recording and left out of the exported tables | The dataset is of people flying. Rows whose action is an autopilot's would be learnt as a person's | Exporting them with a flag (every user of the data would have to remember to filter) |
+| D-57 | A returning drone keeps low (8 m) and rises only over what is in its way | The first version climbed to 30 m to clear everything on the map, and in the browser a sentry shot it as it rose. A return that lifts the drone into plain sight is no use in the operations that have jammers | A fixed safe height; making a returning drone invisible to sentries (it would be a free pass through a guarded area) |
 
 ## Open questions
 

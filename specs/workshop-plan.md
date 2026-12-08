@@ -60,7 +60,7 @@ What the functional parts do in flight:
 | Part | In flight | Cost |
 | --- | --- | --- |
 | Prop guards, skids, thick or thin arms | The closing speed that breaks the airframe on an obstacle, on the ground and through foliage | Weight, drag |
-| GPS | On the Easy assist, letting go of the stick brakes to a stop and holds the spot, wind included | 13 g, a little current |
+| GPS | On the Easy assist: letting go of the stick brakes to a stop and holds the spot, wind included; and a drone that loses its picture to a jammer is not lost but flies itself back toward the pad until the picture holds again, once per drone. It keeps low and rises only over what is in its way, so it can still be seen by a sentry and shot: in Blackout, whose jammer a sentry watches, that is what happened in the browser run | 13 g, a little current |
 | Action camera (stripped, full size) | Targets can be marked from 25 % or 60 % further away | 38 g or 126 g, drag |
 | Cargo hook | A delivery counts from a hover below 3 m and 1.2 m/s over the circle, instead of a landing. Supplies only | 24 g |
 | Video transmitter | Picture range by the square root of power; digital links hold a clean picture to the edge and then lose it quickly, and are later | Weight, current, delay |
@@ -140,12 +140,17 @@ five-inch gains it climbed away on its own).
 - **The leaderboard** names the aircraft and has a second board for the stock
   five-inch only. The live database needs `supabase/leaderboard-builds.sql`
   run once for both; until then the game shows the board as before.
+- **A GPS return is the drone's flying, not the pilot's.** The sticks the
+  drone gives itself are recorded (so the flight still re-flies exactly),
+  the stretch is marked in the recording, and the export leaves those rows
+  out (`rows_dropped_autopilot`).
 - **Not built:** the mode in which the game assigns builds to pilots, for the
   varied-aircraft question of section 9.
 
 ### Not built from the plan
 
-Rangefinder; GPS return when the link is lost; strobe; supplies with mass;
+Rangefinder; strobe; supplies with mass (a load that comes off in flight would
+change the aircraft mid-recording);
 briefings that suggest a build; the feats tree (replaced by levels at the
 owner's request); balance from what pilots actually fly (phase 5: needs
 pilots). The catalogue's part figures are still estimates of typical parts.

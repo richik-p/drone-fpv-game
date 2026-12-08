@@ -3,11 +3,11 @@
  */
 import { describe, expect, it } from 'vitest';
 import { MissionSession, DELIVER_REST_TIME, HOOK_HEIGHT, POINTS_DELIVERY, RESCUE_HOLD, RESCUE_HOME, TAG_RANGE } from '../src/game/mission';
-import { RESCUE_HEIGHT, rescueSticks } from '../src/game/rescue';
+import { RESCUE_MIN_HEIGHT, rescueSticks } from '../src/game/rescue';
 import type { MissionDef } from '../src/game/missionTypes';
 import { buildMissions } from '../src/game/missions';
 import { BUILD_SLOTS, LEVEL_XP, WORKSHOP_KEY, Workshop, xpForFreeFlight, xpForLesson, xpForOperation } from '../src/game/workshop';
-import { buildScenery } from '../src/sim/map';
+import { addSceneryColliders, buildScenery } from '../src/sim/map';
 import { AIRFRAMES, AIRFRAME_ORDER, BLUEPRINTS, FINISHES, SLOT_ORDER, buildQuad, stockLoadout } from '../src/sim/parts';
 import { Quad } from '../src/sim/quad';
 import { World } from '../src/sim/world';
@@ -355,6 +355,19 @@ describe('what parts do in flight', () => {
     sit(s, q, 200, 6);
     expect(s.rescuing).toBe(false);
     expect(s.events.some((e) => e.type === 'droneLost' && e.reason === 'jammed')).toBe(true);
+    // Lost in the middle of a return, the return is closed in the events, so a recording never shows one left open across two drones.
+    const s2 = new MissionSession(jammed, w, { cameraTilt: 0, assist: 'easy', rescue: true });
+    sit(s2, q, 200, 6);
+    expect(s2.rescuing).toBe(true);
+    s2.events.length = 0;
+    q.crashed = true;
+    q.crashReason = 'obstacle';
+    q.armed = false;
+    s2.step(0.01, q, { roll: 0, pitch: 0, yaw: 0, throttle: 0.5 });
+    q.crashed = false;
+    q.crashReason = null;
+    expect(s2.rescuing).toBe(false);
+    expect(s2.events.filter((e) => e.type === 'rescue')).toEqual([{ type: 'rescue', on: false }]);
     // The next drone has its own.
     s.notifyRespawn();
     s.events.length = 0;
@@ -382,27 +395,79 @@ describe('what parts do in flight', () => {
     expect(s.rescuing).toBe(false);
   });
 
-  it('the drone flies itself home on the Easy assist from anywhere, facing any way', () => {
+  /** Let a drone fly itself to the origin from a spot, in a world, and report how it went. */
+  function flyHome(w: World, x: number, z: number, heading: number, height = 6): { q: Quad; seconds: number; top: number } {
+    const b = buildQuad('freestyle5', { avionics: 'av-gps' });
+    const q = new Quad(b.params, { mode: 'angle', altHold: true, angleLimit: 30, posHold: true });
+    q.effects.wind = false;
+    q.reset(x, w.heightAt(x, z) + height, z, heading);
+    q.forceArm();
+    const hit = { depth: 0, nx: 0, ny: 0, nz: 0 };
+    // What the game tells the drone is in its way: ground or anything solid near the point.
+    const blocked = (px: number, py: number, pz: number): boolean => py < w.heightAt(px, pz) + 2 || w.collide(px, py, pz, 1.6, hit, true);
+    const sticks = { roll: 0, pitch: 0, yaw: 0, throttle: 0.5 };
+    let top = 0;
+    let t = 0;
+    for (; t < 90 && !q.crashed && Math.hypot(q.pos.x, q.pos.z) > RESCUE_HOME; t += 0.001) {
+      rescueSticks(q, { x: 0, z: 0 }, sticks, blocked);
+      q.step(0.001, sticks, w);
+      if (q.agl > top) top = q.agl;
+    }
+    return { q, seconds: t, top };
+  }
+
+  it('the drone flies itself home on the Easy assist from anywhere, facing any way, and keeps low', () => {
     const w = new World({ flat: 0 });
     for (const [x, z, heading] of [[150, 80, 0], [-120, -60, 2.4], [40, -200, -1.3], [0, 90, 3.1]] as const) {
+      const { q, seconds, top } = flyHome(w, x, z, heading);
+      expect(q.crashed, `from ${x}, ${z}`).toBe(false);
+      expect(Math.hypot(q.pos.x, q.pos.z), `from ${x}, ${z}: home in ${seconds.toFixed(0)} s`).toBeLessThanOrEqual(RESCUE_HOME);
+      expect(seconds).toBeLessThan(45);
+      // Over open ground it has no reason to climb where a sentry could see it.
+      expect(top).toBeGreaterThan(RESCUE_MIN_HEIGHT - 1);
+      expect(top).toBeLessThan(RESCUE_MIN_HEIGHT + 5);
+    }
+  });
+
+  it('rises over a building in its way instead of flying into it', () => {
+    const w = new World({ flat: 0 });
+    // A block 18 m high and 60 m wide across the way home.
+    w.addBox({ cx: 0, cy: 9, cz: 60, hx: 30, hy: 9, hz: 6, yaw: 0 });
+    const { q, seconds, top } = flyHome(w, 0, 130, 0);
+    expect(q.crashed, `crashed: ${q.crashReason}`).toBe(false);
+    expect(Math.hypot(q.pos.x, q.pos.z), `home in ${seconds.toFixed(0)} s`).toBeLessThanOrEqual(RESCUE_HOME);
+    expect(top).toBeGreaterThan(18);
+    expect(top).toBeLessThan(30);
+  });
+
+  it('flies home over the real map from the jammer of each operation that has one', () => {
+    const w = new World();
+    const scenery = buildScenery(w);
+    for (const m of buildMissions(scenery)) {
+      if (m.jammers.length === 0) continue;
+      w.clearColliders();
+      addSceneryColliders(w, scenery);
+      const j = m.jammers[0]!;
       const b = buildQuad('freestyle5', { avionics: 'av-gps' });
       const q = new Quad(b.params, { mode: 'angle', altHold: true, angleLimit: 30, posHold: true });
       q.effects.wind = false;
-      q.reset(x, 6, z, heading);
+      // Beside the mast, not on it.
+      q.reset(j.x + 5, w.heightAt(j.x + 5, j.z + 5) + 9, j.z + 5, 1);
       q.forceArm();
+      const hit = { depth: 0, nx: 0, ny: 0, nz: 0 };
+      const leaf = { depth: 0, radius: 0, nx: 0, ny: 0, nz: 0, tag: -1 };
+      const blocked = (px: number, py: number, pz: number): boolean => py < w.heightAt(px, pz) + 2 || w.collide(px, py, pz, 1.6, hit, true) || w.foliage(px, py, pz, 1.6, leaf);
       const sticks = { roll: 0, pitch: 0, yaw: 0, throttle: 0.5 };
-      let top = 0;
+      const far = Math.hypot(q.pos.x - m.launch.x, q.pos.z - m.launch.z);
       let t = 0;
-      for (; t < 60 && Math.hypot(q.pos.x, q.pos.z) > RESCUE_HOME; t += 0.001) {
-        rescueSticks(q, { x: 0, z: 0 }, sticks);
+      // As far as it would have to go for the picture to hold again: clear of the jammer.
+      for (; t < 120 && !q.crashed && Math.hypot(q.pos.x - j.x, q.pos.z - j.z) < j.radius * 1.1; t += 0.001) {
+        rescueSticks(q, m.launch, sticks, blocked);
         q.step(0.001, sticks, w);
-        if (q.agl > top) top = q.agl;
       }
-      expect(q.crashed, `from ${x}, ${z}`).toBe(false);
-      expect(Math.hypot(q.pos.x, q.pos.z), `from ${x}, ${z}: home in ${t.toFixed(0)} s`).toBeLessThanOrEqual(RESCUE_HOME);
-      expect(t).toBeLessThan(45);
-      expect(top).toBeGreaterThan(RESCUE_HEIGHT - 6);
-      expect(top).toBeLessThan(RESCUE_HEIGHT + 8);
+      expect(q.crashed, `${m.id}: ${q.crashReason} after ${t.toFixed(0)} s`).toBe(false);
+      expect(Math.hypot(q.pos.x - j.x, q.pos.z - j.z), `${m.id}: out of the jammer in ${t.toFixed(0)} s`).toBeGreaterThanOrEqual(j.radius * 1.1);
+      expect(Math.hypot(q.pos.x - m.launch.x, q.pos.z - m.launch.z)).toBeLessThan(far);
     }
   });
 });

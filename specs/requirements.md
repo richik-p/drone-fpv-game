@@ -168,6 +168,7 @@ Asked for and not done: a pass on how the trees themselves are drawn. "Better re
 | R-74 | The drone that is drawn, and its sound, follow the build | `tools/bench-shot.cjs`: screenshots of every airframe and of loaded builds, looked at. The sound's pitch follows the blade count in code; nobody has listened to it |
 | R-75 | The leaderboard says which aircraft a flight was flown on and offers a board of flights on the stock five-inch only. It keeps working on a database that has not been brought up to it | `tests/schema.test.ts` in a real Postgres (a build and a stock racer do not count on the stock board; the upgrade script can be run twice); `tests/upload.test.ts` (an older database: the board without aircraft, and a plain refusal for the stock board) |
 | R-76 | The lab can pin a recruited pilot to the stock five-inch with a link; the recording and the export say so | Browser run in `tools/workshop-test.cjs`; the `study` column of the export's index |
+| R-77 | With a GPS, on the Easy assist, a drone that loses its picture to a jammer flies itself back toward the pad instead of being lost, once per drone. What it flies is recorded, marked, and kept out of the exported data | Tests: the rule (once, per drone, ends when the picture holds or at the pad); the drone flying itself home in the simulation from four positions and headings; the export dropping exactly the marked stretch. Browser run: `tools/rescue-test.cjs` in the jammer of Blackout, with and without a GPS |
 
 ### Content limits
 

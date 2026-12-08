@@ -769,7 +769,7 @@ export function partPerks(part: Part): { text: string; good: boolean }[] {
   const out: { text: string; good: boolean }[] = [];
   if (part.avionics?.posHold) {
     out.push({ text: 'Position hold on the Easy assist', good: true });
-    out.push({ text: 'Returns by itself when jammed, once per drone', good: true });
+    out.push({ text: 'Flies itself out of a jammer, once per drone (sentries can still see it)', good: true });
   }
   if (part.payload && part.payload.tagRange > 1) out.push({ text: `Mark targets from ${Math.round((part.payload.tagRange - 1) * 100)} % further`, good: true });
   if (part.payload?.hook) out.push({ text: 'Deliver from a low hover', good: true });
