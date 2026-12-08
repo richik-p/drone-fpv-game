@@ -191,6 +191,8 @@ class Game {
   private lastAward: XpAward | null = null;
   /** What kind of flight is under way, and how long it has spent in the air (s). */
   private flightKind: RunKind | null = null;
+  /** Where the free flight under way was started from. */
+  private freeFrom: 'workshop' | 'free' = 'free';
   private airborne = 0;
   /** Which way the pilot's station faces: the way the drone was launched (rad, 0 = -Z). */
   private launchHeading = 0;
@@ -482,7 +484,10 @@ class Game {
         this.audio.start();
         this.audio.ui(kind);
       },
-      testFlight: () => this.startFree(),
+      testFlight: () => {
+        this.freeFrom = 'workshop';
+        this.startFree();
+      },
       back: () => this.showMenu(),
     });
     this.workshopScreen = screen;
@@ -616,7 +621,10 @@ class Game {
         this.settings,
         {
           changed: () => this.applySettings(true),
-          fly: () => this.startFree(),
+          fly: () => {
+            this.freeFrom = 'free';
+            this.startFree();
+          },
           back: () => this.showMenu(),
           workshop: () => this.showWorkshop(),
         },
@@ -676,7 +684,11 @@ class Game {
         quit: () => {
           this.session?.abort('Left the lesson');
           this.mission?.abort('Called off');
-          this.showMenu();
+          // A free flight goes back to where it was started: the workshop for a test flight, else its own screen (which says what it earned).
+          if (this.flightKind === 'free') {
+            if (this.freeFrom === 'workshop') this.showWorkshop();
+            else this.showFree();
+          } else this.showMenu();
         },
       }),
     );
@@ -1517,7 +1529,9 @@ class Game {
       this.campaign.record(mission.result);
       const mr = mission.result;
       // The airframe that flew it earns experience; finishing an operation can also open an airframe.
-      const award = this.workshop.award(this.build?.airframe ?? 'freestyle5', xpForOperation(mr, this.missionDef?.tutorial === true));
+      // (An attempt that did not finish earns for the flying that was done, so starting and leaving is worth nothing.)
+      const full = xpForOperation(mr, this.missionDef?.tutorial === true);
+      const award = this.workshop.award(this.build?.airframe ?? 'freestyle5', mr.completed ? full : Math.min(full, Math.floor(this.airborne / 2)));
       for (const u of this.workshop.airframesOpenedSince(openBefore)) if (!award.unlocked.some((x) => x.kind === 'airframe' && x.id === u.id)) award.unlocked.push(u);
       this.lastAward = award;
       this.recorder?.finish({ completed: mr.completed, score: mr.score, stars: mr.stars, medal: null, time: mr.time, reason: mr.failReason });
@@ -1538,7 +1552,8 @@ class Game {
       const r = session.result;
       this.progress.record(r);
       // Lessons are flown on the reference aircraft; the matching airframe earns the experience.
-      this.lastAward = this.workshop.award(this.quadKey === 'whoop' ? 'whoop75' : 'freestyle5', xpForLesson(r.completed ? r.medal : null));
+      const lessonXp = xpForLesson(r.completed ? r.medal : null);
+      this.lastAward = this.workshop.award(this.quadKey === 'whoop' ? 'whoop75' : 'freestyle5', r.completed ? lessonXp : Math.min(lessonXp, Math.floor(this.airborne / 2)));
       this.recorder?.finish({ completed: r.completed, score: r.score, stars: null, medal: r.medal, time: r.duration, reason: r.failReason });
       if (r.completed && r.isPersonalBest) this.progress.saveGhost(r.lessonId, session.ghostTrack());
       this.finishAt = this.clock + (r.completed ? 1.3 : 1.9);
@@ -2025,7 +2040,6 @@ class Game {
     return this.session ? this.session.result : null;
   }
 
-  /** Start a lesson, an operation or free flight directly (used by the browser checks). */
   /** Open the workshop. With an airframe, switch to it first (given enough experience to have it, if `xp` is set). */
   debugWorkshop(airframe?: AirframeId, xp = 0): void {
     if (xp > 0) for (const id of Object.keys(AIRFRAMES) as AirframeId[]) this.workshop.award(id, xp);
@@ -2061,6 +2075,19 @@ class Game {
     return this.lastAward;
   }
 
+  /** Call the operation or lesson under way off, as leaving it would, but stay for its after-action screen. */
+  debugCallOff(): void {
+    this.mission?.abort('Called off');
+    this.session?.abort('Left the lesson');
+  }
+
+  /** Open an operation's briefing. */
+  debugBriefing(id: string): void {
+    const m = this.missions.find((q) => q.id === id);
+    if (m) this.showMissionBriefing(m);
+  }
+
+  /** Start a lesson, an operation or free flight directly (used by the browser checks). */
   debugStart(id: string | null): void {
     const l = id ? lessonById(id) : undefined;
     const m = id ? this.missions.find((q) => q.id === id) : undefined;

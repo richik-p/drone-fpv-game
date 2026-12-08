@@ -9,11 +9,11 @@
 
 import type { QuadParams } from '../sim/params';
 import { impact as impactSound, rustle as rustleSound, type ImpactSound } from './impacts';
+import { uiSound, type UiSound } from './ui';
 
 const BLADES = 3;
 
-/** Sounds of the menus and the workshop. */
-export type UiSound = 'tick' | 'open' | 'equip' | 'locked' | 'level' | 'unlock' | 'back';
+export type { UiSound } from './ui';
 
 export class MotorAudio {
   private ctx: AudioContext | null = null;
@@ -27,6 +27,10 @@ export class MotorAudio {
   private volume = 0.6;
   private muted = false;
   private failed = false;
+  /** Blades on each prop of the aircraft that is heard: the blade-pass tone is the shaft speed times this. */
+  private blades = BLADES;
+  /** How loud this aircraft's motors are for its size (1 for the reference five-inch). */
+  private size = 1;
 
   get running(): boolean {
     return this.ctx !== null && this.ctx.state === 'running';
@@ -145,12 +149,12 @@ export class MotorAudio {
       mean += level;
       // 30 ms glide: fast enough to follow the motors, slow enough never to click.
       this.shaft[i]!.frequency.setTargetAtTime(Math.max(20, hz), t, 0.03);
-      this.blade[i]!.frequency.setTargetAtTime(Math.max(20, hz * BLADES), t, 0.03);
-      this.gains[i]!.gain.setTargetAtTime(level * level * 0.085 * (0.25 + 0.75 * far), t, 0.03);
+      this.blade[i]!.frequency.setTargetAtTime(Math.max(20, hz * this.blades), t, 0.03);
+      this.gains[i]!.gain.setTargetAtTime(level * level * 0.085 * this.size * (0.25 + 0.75 * far), t, 0.03);
     }
     mean /= 4;
     this.airFilter.frequency.setTargetAtTime(500 + 2600 * mean, t, 0.05);
-    this.airGain.gain.setTargetAtTime(mean * mean * 0.16 * far, t, 0.05);
+    this.airGain.gain.setTargetAtTime(mean * mean * 0.16 * this.size * far, t, 0.05);
     this.windGain.gain.setTargetAtTime(Math.min(0.3, (airspeed / 40) ** 2 * 0.3) * (distance > 0 ? 0 : 1), t, 0.1);
   }
 
@@ -259,11 +263,21 @@ export class MotorAudio {
     if (this.ctx && out) rustleSound(this.ctx, out, this.ctx.currentTime, Math.min(1, speed / 9));
   }
 
-  /** CONTRACT (stub): a sound of the interface. */
-  ui(_kind: UiSound): void {}
+  /** A sound of the interface: a card passed, a slot opened, a part fitted or refused, a level gained. */
+  ui(kind: UiSound): void {
+    if (this.ctx && this.master) uiSound(this.ctx, this.master, kind);
+  }
 
-  /** CONTRACT (stub): the aircraft whose motors are heard. The pitch follows its props (blade count) and its size. */
-  setAirframe(_params: QuadParams, _blades = 3): void {}
+  /**
+   * The aircraft whose motors are heard. The blade-pass tone follows the
+   * blade count of its props, and loudness goes gently with its thrust: a
+   * whoop is thin and quiet, a seven-inch full. Never called, the sound is the
+   * reference five-inch's, as it always was.
+   */
+  setAirframe(params: QuadParams, blades = BLADES): void {
+    this.blades = Math.max(2, Math.min(6, Math.round(blades)));
+    this.size = Math.max(0.35, Math.min(1.3, Math.pow(params.maxThrust / 15.5, 0.3)));
+  }
 
   /** A short tone: gate passed, objective done, warning. */
   beep(freq: number, seconds = 0.09, gain = 0.12): void {

@@ -184,6 +184,26 @@ so use it when you are practising for a real quad.
 - **Replay:** watch the flight you just flew, from the after-action screen or
   the pause menu: time bar, slow motion, first or third person, your own
   sticks on screen. **Save to a file** keeps the recording.
+- **The workshop:** build the drone you fly. Five airframes (a five-inch
+  freestyle quad, a 75 mm whoop, a ducted 3.5-inch camera ship, a five-inch
+  racer, a seven-inch long-range quad) and nine slots: motors, props, battery,
+  arms, protection, video link, aerials, avionics, payload. Parts are named by
+  their specification, as builders name them ("2207 · 1950 KV", "5.1 × 4.3 ×
+  3", "6S · 1300 mAh"). A part does not carry a bonus: it changes the weight,
+  the thrust, the drag or the current of the aircraft, and the flight model
+  does the rest. Each part's card says in green what it would gain and in red
+  what it would cost against the build on the bench, and seven bars (speed,
+  punch, agility, control, endurance, toughness, link) show the change before
+  you fit it. An airframe earns experience when you fly it and its levels
+  open its parts; nothing is bought and nothing waits on a clock. Five builds
+  are kept per airframe, with ready-made blueprints for those who would
+  rather not choose. Some parts do things: prop guards survive a knock that
+  breaks a bare frame, a GPS makes the Easy assist stop and stay when you let
+  go, a camera marks targets from further away, a cargo hook delivers from a
+  hover, more transmitter power keeps the picture clear further out.
+  Operations and free flight fly your build; the flight school and the guided
+  first flight always fly the reference drone. Details and sources:
+  [`specs/workshop-plan.md`](specs/workshop-plan.md).
 - **Ghosts:** your best run of each lesson is saved and flown alongside you.
 - **Before your first real pack:** a checklist for the things a simulator
   cannot teach (in Flight school).
@@ -194,7 +214,7 @@ Progress and settings are kept in the browser's local storage on your device.
 
 Checked here:
 
-- 397 automated tests (`npm test`): rate curves, step response, hover point,
+- 435 automated tests (`npm test`): rate curves, step response, hover point,
   top speed, battery endurance, prop wash, ground effect, wind, crash rules,
   frame-rate independence, stick directions, controller mapping, rates import,
   every scoring metric, gate logic, trick detection, progress, a scripted
@@ -207,21 +227,45 @@ Checked here:
   file format, and that a recording flown again from its controls is the same
   flight to the last digit), sending flights (order, retries, what is kept
   and what is dropped), the database script's access rules, run in a real
-  Postgres, and the export (tables, goals, the strike stages left out, the
-  re-fly check).
+  Postgres, the export (tables, goals, the strike stages left out, the
+  re-fly check), and the workshop: the stock five-inch build is the reference
+  drone number for number; every stock build, blueprint and single-part
+  change takes off, hovers and lands; the figures on the bench agree with
+  flying the build (thrust on a thrust stand, hover time from the current a
+  hover draws); no part beats another of its slot at everything; guards, GPS
+  hold, camera, hook and link do what their cards say; levels, unlocks and
+  saved builds; and a flight on any build re-flies exactly from the numbers
+  stored with its recording, even after the catalogue is changed.
 - Browser runs in headless Chromium with software rendering: the tutorial from
   the pad to the landing with every instruction checked, the Easy assist flown
   with real key presses, every menu screen, the whole lesson flow, controller
   setup and a flight with a simulated radio, the campaign (a strike and a
   sentry shoot-down), pictures of a splash, a tree hit, a ground crash and
   a wall hit, a recorded flight checked against the live one, replayed and
-  saved to a file, and flights sent to the real database with the
-  leaderboard read back. See `tools/`.
+  saved to a file, flights sent to the real database with the
+  leaderboard read back, and the workshop from the title screen to a test
+  flight (locked parts refused, parts fitted by clicking their cards, the
+  build flown, position hold holding, the recording carrying the build and
+  re-flying exactly, experience earned). See `tools/`.
 - The owner has heard the motor sound and the original effects on their own
   machine and found them good.
 
 Not checked:
 
+- **The workshop's part figures are estimates** of typical parts of each
+  class (masses, KV, propeller coefficients), fitted so that the stock
+  five-inch is the reference drone. They have not been checked against
+  thrust-stand data. The tests check behaviour: the trade-offs go the right
+  way, and two builds land where published figures for their class say (a
+  ducted camera ship at about 3.3 to 1 for under five minutes; long-range
+  cells for about half an hour).
+- **Nobody has played with the workshop by hand.** How fast levels come, which
+  part opens when, and whether any build is simply the best are first guesses.
+  The interface sounds have not been heard by anyone.
+- **Pilots recruited for the lab's study can change their aircraft.** Every
+  flight records exactly what was flown, and lessons are always on the
+  reference drone, but there is no setting yet that pins a pilot to stock
+  builds.
 - **An export of real pilots' flights.** The export has been run against the
   real database by its owner, on test flights only.
 - **Nobody has played the campaign by hand.** Par times, star thresholds and
@@ -254,6 +298,7 @@ Not checked:
 | `specs/design.md` | Architecture, flight model, decisions and their reasons |
 | `specs/tasks.md` | Task list with status and a log |
 | `specs/telemetry-plan.md` | Plan for usernames, stored flight data and a leaderboard, with the owner's decisions |
+| `specs/workshop-plan.md` | The workshop: what was built, the parts and their sources, the measured figures of every build, what it means for the lab's data |
 | `reports/` | Research report on FPV training simulator design |
 | `research_notes/` | The notes behind the report, with what could be verified |
 | `src/sim/` | Flight model: rates, controller (with height hold), motors, aerodynamics, battery, contacts, water and foliage; the map and its war-zone generator |
@@ -306,12 +351,26 @@ node tools/upload-test.cjs shots
 ```
 
 ```bash
+node tools/workshop-test.cjs shots
+```
+
+```bash
+node tools/workshop-shot.cjs shots
+```
+
+```bash
+node tools/bench-shot.cjs shots
+```
+
+```bash
 node tools/crash-shot.cjs splash shots
 ```
 
 Each writes screenshots to the folder you name and prints what it saw. Set
 `BASE_URL` to test another address, for example a `vite preview` of the build.
-`crash-shot.cjs` takes a scenario: `water`, `splash`, `splash-fpv`, `tree`,
+`workshop-shot.cjs` photographs every state of the workshop screen at three
+window sizes; `bench-shot.cjs` photographs the drone itself, built several
+ways. `crash-shot.cjs` takes a scenario: `water`, `splash`, `splash-fpv`, `tree`,
 `brush`, `ground`, `wall`, `wall-hard` or `sounds`.
 
 ## Exporting the recorded flights (for the lab)

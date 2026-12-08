@@ -1837,7 +1837,24 @@ table.keys td:first-child {
 .aircraft b {
   font-weight: 600;
 }
+.aircraft .detail {
+  color: var(--ink-dim);
+  font-size: 12.5px;
+  line-height: 1.35;
+}
 .aircraft .caution {
   color: var(--warn);
   margin-top: 2px;
+}
+/* With the aircraft beside them the buttons keep their own height. */
+.actions:has(> .aircraft.beside) {
+  align-items: center;
+}
+/* Beside the Launch button: pushed to the right, and narrow enough to leave the buttons alone. */
+.actions > .aircraft.beside {
+  margin-left: auto;
+  max-width: min(520px, 58%);
+  padding: var(--s1) var(--s2) var(--s1) var(--s3);
+  font-size: 13px;
+  line-height: 1.3;
 }

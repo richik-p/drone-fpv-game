@@ -727,8 +727,14 @@ button.ws-tag:focus-visible {
   cursor: default;
 }
 
-.slot-open button.ws-tag:not(.on):not(:hover):not(:focus-visible) {
-  opacity: 0.66;
+/* A slot is open: the camera has moved in on its part, so the other callouts step aside (the list of slots is one click away in the dock). */
+.slot-open .ws-tag:not(.on) {
+  opacity: 0;
+  visibility: hidden;
+}
+.slot-open .ws-line:not(.on),
+.slot-open .ws-line-dot:not(.on) {
+  opacity: 0;
 }
 
 /* ------------------------------------------------------------------ right dock: the figures */

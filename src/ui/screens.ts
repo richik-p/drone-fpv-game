@@ -651,8 +651,6 @@ export function missionBriefingScreen(
           h('p', { class: 'note plain' }, facts.join('. '), '.'),
           h('h3', { style: 'margin-top:6px' }, 'View'),
           viewRow,
-          aircraft ? h('h3', { style: 'margin-top:6px' }, 'Aircraft') : null,
-          aircraft ? aircraftBlock(aircraft, a.workshop) : null,
         ),
         h(
           'div',
@@ -676,7 +674,8 @@ export function missionBriefingScreen(
       ),
       p.attempts > 0 ? h('p', { class: 'label' }, `Best so far: ${p.bestScore} points, ${p.bestStars} of 3 stars, ${p.attempts} ${p.attempts === 1 ? 'attempt' : 'attempts'}`) : null,
       blocked ? controllerStatus(controller) : null,
-      h('div', { class: 'actions' }, btn('Launch', a.fly, { primary: true, small: 'Enter' }), blocked ? btn('Controller setup', a.setup) : null, btn('Back', a.back, { quiet: true, small: 'Esc' })),
+      // What will be launched sits beside the button that launches it, where it cannot scroll out of sight.
+      h('div', { class: 'actions' }, btn('Launch', a.fly, { primary: true, small: 'Enter' }), blocked ? btn('Controller setup', a.setup) : null, btn('Back', a.back, { quiet: true, small: 'Esc' }), aircraft ? aircraftBlock(aircraft, a.workshop, true) : null),
     ),
   );
 }
@@ -1215,11 +1214,11 @@ export function settingsScreen(settings: Settings, a: { changed(): void; close()
 // ------------------------------------------------------------------ free flight
 
 /** The build that will be flown, with the way to change it. */
-function aircraftBlock(aircraft: { name: string; detail: string; caution?: string }, workshop: () => void): HTMLElement {
+function aircraftBlock(aircraft: { name: string; detail: string; caution?: string }, workshop: () => void, beside = false): HTMLElement {
   return h(
     'div',
-    { class: 'aircraft' },
-    h('div', null, h('b', null, aircraft.name), h('div', { class: 'label' }, aircraft.detail), aircraft.caution ? h('div', { class: 'label caution' }, aircraft.caution) : null),
+    { class: beside ? 'aircraft beside' : 'aircraft' },
+    h('div', null, h('b', null, aircraft.name), h('div', { class: 'detail' }, aircraft.detail), aircraft.caution ? h('div', { class: 'detail caution' }, aircraft.caution) : null),
     btn('Workshop', workshop, { compact: true }),
   );
 }

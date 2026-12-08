@@ -23,7 +23,7 @@ const HOLD_AFTER_DRAG = 4;
 const IDLE_TURN = 0.22;
 const PULSE_TIME = 0.34;
 /** Camera distance in units of the model's reach, at zoom 1. */
-const FRAMING = 5.4;
+const FRAMING = 6;
 
 function ease(current: number, target: number, rate: number, dt: number): number {
   return current + (target - current) * (1 - Math.exp(-dt * rate));
@@ -347,7 +347,7 @@ export class Bench {
     if (this.focus && this.anchor(this.focus, PART)) {
       // Not all the way: the part comes to the middle, but its neighbours stay in the picture.
       GOAL.lerp(PART, 0.72);
-      goalDist *= 0.56;
+      goalDist *= 0.7;
     }
     if (!this.settled) {
       this.target.copy(GOAL);
