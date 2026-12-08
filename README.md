@@ -214,7 +214,7 @@ Progress and settings are kept in the browser's local storage on your device.
 
 Checked here:
 
-- 435 automated tests (`npm test`): rate curves, step response, hover point,
+- 440 automated tests (`npm test`): rate curves, step response, hover point,
   top speed, battery endurance, prop wash, ground effect, wind, crash rules,
   frame-rate independence, stick directions, controller mapping, rates import,
   every scoring metric, gate logic, trick detection, progress, a scripted
@@ -262,10 +262,10 @@ Not checked:
 - **Nobody has played with the workshop by hand.** How fast levels come, which
   part opens when, and whether any build is simply the best are first guesses.
   The interface sounds have not been heard by anyone.
-- **Pilots recruited for the lab's study can change their aircraft.** Every
-  flight records exactly what was flown, and lessons are always on the
-  reference drone, but there is no setting yet that pins a pilot to stock
-  builds.
+- **The study link and the stock-only leaderboard have not been used by
+  anyone.** The link is checked in a browser run; the stock board is tested
+  against a real Postgres, and does not exist in the live database until its
+  owner runs `supabase/leaderboard-builds.sql`.
 - **An export of real pilots' flights.** The export has been run against the
   real database by its owner, on test flights only.
 - **Nobody has played the campaign by hand.** Par times, star thresholds and
@@ -363,15 +363,43 @@ node tools/bench-shot.cjs shots
 ```
 
 ```bash
+node tools/airframes-test.cjs shots
+```
+
+```bash
 node tools/crash-shot.cjs splash shots
 ```
 
 Each writes screenshots to the folder you name and prints what it saw. Set
 `BASE_URL` to test another address, for example a `vite preview` of the build.
+`airframes-test.cjs` test-flies each of the five airframes from the workshop.
 `workshop-shot.cjs` photographs every state of the workshop screen at three
 window sizes; `bench-shot.cjs` photographs the drone itself, built several
 ways. `crash-shot.cjs` takes a scenario: `water`, `splash`, `splash-fpv`, `tree`,
 `brush`, `ground`, `wall`, `wall-hard` or `sounds`.
+
+## For the lab: the same aircraft for every pilot
+
+Pilots can build their own drone, which mixes equipment into any comparison
+of pilots. Three things keep the data usable:
+
+- Every recording says exactly what was flown, and the export lists it.
+- The flight school and the guided first flight always fly the reference
+  drone, whatever is on the bench.
+- **The study link.** Give recruited pilots the game's address with
+  `?study=stock` on the end, for example
+  `https://richik-p.github.io/drone-fpv-game/?study=stock`. Opening it once
+  pins that browser: operations and free flight are flown on the stock
+  five-inch, the workshop is closed, and each recording is marked (`study` in
+  the export's index). `?study=off` undoes it. It is a setting in the
+  pilot's own browser, not a lock: it keeps honest pilots on one aircraft and
+  tells you who was asked to be.
+
+The leaderboard has two boards: any aircraft, and the stock five-inch only.
+A database set up before the workshop existed needs one small script run
+once in the Supabase SQL editor to get the second board and the aircraft
+column: `supabase/leaderboard-builds.sql`. It replaces two views and touches
+nothing else. Until then the game shows the board as before.
 
 ## Exporting the recorded flights (for the lab)
 

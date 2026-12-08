@@ -127,8 +127,8 @@ Plan, sources and what was built: `workshop-plan.md`.
 | [x] | T-63 | Levels, unlocks, saved builds, blueprints | R-68, R-69 | Tests in `tests/workshop.test.ts` |
 | [x] | T-64 | Builds flown in operations and free flight; functional parts; recording, re-fly and export | R-71, R-72 | Tests; `tools/replay-test.cjs` still passes |
 | [x] | T-65 | The workshop screen, the drone drawn from its parts, the bench view, sounds | R-70, R-74 | `tools/workshop-test.cjs` passes (29 checks, from the title screen to an exact re-fly of a flight on a build); `tools/workshop-shot.cjs` holds its layout at 1024, 1280 and 1920 wide; screenshots looked at. The sounds have not been heard |
-| [ ] | T-66 | A study setting that pins a pilot to stock builds, or assigns builds | plan section 9 | Not started: needs the owner's decision |
-| [ ] | T-67 | Builds on the leaderboard, with a stock-only view | plan section 7 | Not started |
+| [x] | T-66 | A study link that pins a pilot to the stock five-inch | R-76 | Browser run. The mode in which the game assigns builds to pilots (plan section 9) is not built |
+| [x] | T-67 | The aircraft on the leaderboard, and a stock five-inch board | R-75 | Tests in a real Postgres and against a stand-in server. **Waiting on the owner** to run `supabase/leaderboard-builds.sql` on the live database |
 | [ ] | T-68 | Rangefinder, GPS return on link loss, supplies with mass | plan phase 4 | Not started |
 | [ ] | T-69 | Balance from what pilots build and fly | plan phase 5 | Needs pilots |
 
@@ -176,3 +176,4 @@ Plan, sources and what was built: `workshop-plan.md`.
 - 2026-12-07 — Flying the builds found two things the bench could not: the seven-inch climbed away on its own with five-inch controller gains (D-49), and a whoop with an honest motor on the reference whoop's weak cell could not leave the ground on the Easy assist (D-48).
 - 2026-12-08 — The screen and the model were given to two workers in their own worktrees, to written contracts. Both were cut off by a usage limit before they reported. Their files were checked for anything outside their remit (none), merged, and finished in the main checkout: the sounds were written, the bench camera eased back, the other callouts made to step aside while a slot is open, and the worker's own screenshot tool fixed where it had stopped.
 - 2026-12-08 — Found by the browser run: on a 720-pixel-high window the briefing's aircraft line was below the fold; it now sits beside the Launch button. And an operation called off at once paid for an attempt; an unfinished attempt now earns only for the flying done. 435 tests pass.
+- 2026-12-08 — Owner: "continue". Built the two items left open for the lab: the aircraft on the leaderboard with a stock five-inch board (D-52, D-53), and a study link that pins a pilot to the stock five-inch (D-54). Every airframe test-flown in a browser (`tools/airframes-test.cjs`); the first attempt was spoiled by editing source while it ran (the dev server reloaded the page), so browser runs now go against a built copy.

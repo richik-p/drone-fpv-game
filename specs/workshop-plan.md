@@ -134,11 +134,14 @@ five-inch gains it climbed away on its own).
 - The export's index gains `airframe`, `parts`, `mass_kg`, `thrust_to_weight`
   and `video_delay_ms`, and the data sheet says that dynamics differ between
   flights.
-- **Not built:** the study setting that pins a pilot to stock builds, and the
-  mode in which the game assigns builds (section 9). Until one exists, pilots
-  recruited for the study can change their aircraft; every flight says what
-  was flown, and lessons are always on reference aircraft.
-- **Not built:** builds on the leaderboard, and a stock-only view of it.
+- **The study link** (`?study=stock`, kept in the pilot's browser, undone by
+  `?study=off`): operations and free flight on the stock five-inch, the
+  workshop closed, every recording marked. It is a setting, not a lock.
+- **The leaderboard** names the aircraft and has a second board for the stock
+  five-inch only. The live database needs `supabase/leaderboard-builds.sql`
+  run once for both; until then the game shows the board as before.
+- **Not built:** the mode in which the game assigns builds to pilots, for the
+  varied-aircraft question of section 9.
 
 ### Not built from the plan
 

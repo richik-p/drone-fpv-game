@@ -187,7 +187,9 @@ export type MissionEvent =
   | { type: 'droneLost'; reason: DroneLoss }
   | { type: 'score'; points: number; text: string }
   | { type: 'spotted' }
-  | { type: 'stage'; index: number };
+  | { type: 'stage'; index: number }
+  /** The drone has started (on) or finished (off) flying itself back on its GPS. */
+  | { type: 'rescue'; on: boolean };
 
 export interface MissionResult {
   missionId: string;
@@ -238,6 +240,8 @@ export interface MissionRuntime {
   readonly events: MissionEvent[];
   result: MissionResult | null;
   readonly awaitingRespawn: boolean;
+  /** The drone has lost its picture and is flying itself back on its GPS: the pilot's sticks are not in use. */
+  readonly rescuing: boolean;
 }
 
 /** How far from the launch pad an operation takes the drone: the furthest checkpoint, target or drop (m, over the ground). */

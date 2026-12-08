@@ -2,7 +2,8 @@
  * The workshop's progress, and what a build's functional parts do in flight.
  */
 import { describe, expect, it } from 'vitest';
-import { MissionSession, DELIVER_REST_TIME, HOOK_HEIGHT, POINTS_DELIVERY, TAG_RANGE } from '../src/game/mission';
+import { MissionSession, DELIVER_REST_TIME, HOOK_HEIGHT, POINTS_DELIVERY, RESCUE_HOLD, RESCUE_HOME, TAG_RANGE } from '../src/game/mission';
+import { RESCUE_HEIGHT, rescueSticks } from '../src/game/rescue';
 import type { MissionDef } from '../src/game/missionTypes';
 import { buildMissions } from '../src/game/missions';
 import { BUILD_SLOTS, LEVEL_XP, WORKSHOP_KEY, Workshop, xpForFreeFlight, xpForLesson, xpForOperation } from '../src/game/workshop';
@@ -313,5 +314,95 @@ describe('what parts do in flight', () => {
     const patch = buildQuad('freestyle5', { aerial: 'aerial-patch' }).link;
     expect(patch.range).toBeGreaterThan(stock.range);
     expect(patch.rangeBehind).toBeLessThan(stock.range);
+  });
+
+  // ------------------------------------------------------------------ GPS return
+
+  const jammed: MissionDef = { ...def, id: 'jam-test', jammers: [{ x: 200, z: 0, radius: 60 }], stages: [{ type: 'route', text: 'Go', checkpoints: [{ x: 400, z: 0, agl: 10, radius: 6 }] }] };
+
+  /** Hold a drone at a spot for a while, as the mission sees it. */
+  function sit(s: MissionSession, q: Quad, x: number, seconds: number): void {
+    for (let i = 0; i < Math.round(seconds / 0.01); i++) {
+      q.pos.set(x, 15, 0);
+      q.armed = true;
+      q.agl = 15;
+      s.step(0.01, q, { roll: 0, pitch: 0, yaw: 0, throttle: 0.5 });
+    }
+  }
+
+  it('a jammed drone with a GPS is not lost: it returns by itself, once', () => {
+    const w = new World({ flat: 0 });
+    const q = new Quad(buildQuad('freestyle5').params);
+    const s = new MissionSession(jammed, w, { cameraTilt: 0, assist: 'easy', rescue: true });
+    expect(s.rescuing).toBe(false);
+    // In the middle of the jammer until the picture has been gone too long.
+    sit(s, q, 200, 6);
+    expect(s.rescuing).toBe(true);
+    expect(s.awaitingRespawn).toBe(false);
+    expect(s.events.filter((e) => e.type === 'rescue')).toEqual([{ type: 'rescue', on: true }]);
+    expect(s.events.some((e) => e.type === 'droneLost')).toBe(false);
+    // Still in there, it stays in the drone's hands however long it takes.
+    sit(s, q, 200, 8);
+    expect(s.rescuing).toBe(true);
+    // Clear of the jammer, the picture holds for a moment and the pilot has it back.
+    sit(s, q, 60, RESCUE_HOLD + 0.5);
+    expect(s.rescuing).toBe(false);
+    expect(s.events.filter((e) => e.type === 'rescue')).toEqual([
+      { type: 'rescue', on: true },
+      { type: 'rescue', on: false },
+    ]);
+    // The same drone, jammed again, is lost: it had its one return.
+    sit(s, q, 200, 6);
+    expect(s.rescuing).toBe(false);
+    expect(s.events.some((e) => e.type === 'droneLost' && e.reason === 'jammed')).toBe(true);
+    // The next drone has its own.
+    s.notifyRespawn();
+    s.events.length = 0;
+    sit(s, q, 200, 6);
+    expect(s.rescuing).toBe(true);
+  });
+
+  it('without a GPS, or on an assist that cannot fly itself, a jammed drone is lost as before', () => {
+    const w = new World({ flat: 0 });
+    const q = new Quad(buildQuad('freestyle5').params);
+    const s = new MissionSession(jammed, w, { cameraTilt: 0, assist: 'easy' });
+    sit(s, q, 200, 6);
+    expect(s.rescuing).toBe(false);
+    expect(s.events.some((e) => e.type === 'droneLost' && e.reason === 'jammed')).toBe(true);
+  });
+
+  it('the return also ends at the pad', () => {
+    const w = new World({ flat: 0 });
+    const q = new Quad(buildQuad('freestyle5').params);
+    // A jammer that covers the pad itself: the picture never comes back.
+    const s = new MissionSession({ ...jammed, jammers: [{ x: 0, z: 0, radius: 500 }] }, w, { cameraTilt: 0, assist: 'easy', rescue: true });
+    sit(s, q, 100, 6);
+    expect(s.rescuing).toBe(true);
+    sit(s, q, RESCUE_HOME - 2, 0.2);
+    expect(s.rescuing).toBe(false);
+  });
+
+  it('the drone flies itself home on the Easy assist from anywhere, facing any way', () => {
+    const w = new World({ flat: 0 });
+    for (const [x, z, heading] of [[150, 80, 0], [-120, -60, 2.4], [40, -200, -1.3], [0, 90, 3.1]] as const) {
+      const b = buildQuad('freestyle5', { avionics: 'av-gps' });
+      const q = new Quad(b.params, { mode: 'angle', altHold: true, angleLimit: 30, posHold: true });
+      q.effects.wind = false;
+      q.reset(x, 6, z, heading);
+      q.forceArm();
+      const sticks = { roll: 0, pitch: 0, yaw: 0, throttle: 0.5 };
+      let top = 0;
+      let t = 0;
+      for (; t < 60 && Math.hypot(q.pos.x, q.pos.z) > RESCUE_HOME; t += 0.001) {
+        rescueSticks(q, { x: 0, z: 0 }, sticks);
+        q.step(0.001, sticks, w);
+        if (q.agl > top) top = q.agl;
+      }
+      expect(q.crashed, `from ${x}, ${z}`).toBe(false);
+      expect(Math.hypot(q.pos.x, q.pos.z), `from ${x}, ${z}: home in ${t.toFixed(0)} s`).toBeLessThanOrEqual(RESCUE_HOME);
+      expect(t).toBeLessThan(45);
+      expect(top).toBeGreaterThan(RESCUE_HEIGHT - 6);
+      expect(top).toBeLessThan(RESCUE_HEIGHT + 8);
+    }
   });
 });

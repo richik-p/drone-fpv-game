@@ -226,6 +226,8 @@ export interface FlightTable {
   data: Float32Array;
   /** State samples left out because they belong to a strike stage. */
   droppedStrike: number;
+  /** State samples left out because the drone was flying itself (a GPS return): not a person's action. */
+  droppedAuto: number;
 }
 
 /** A stretch of the flight: which stage of the operation was being flown from `tick` on. */
@@ -270,6 +272,16 @@ export function flightTable(run: Run, def: MissionDef | null, world: { heightAt(
     if (s.type === 'deliver') d += s.drops.length;
   }
   const ground = (x: number, z: number): number => world.heightAt(x, z);
+  // Stretches in which the drone flew itself back on its GPS: [from, to) in ticks. One left open runs to the end.
+  const auto: [number, number][] = [];
+  for (const e of run.events) {
+    if (e.type !== 'note' || e.name !== 'rescue') continue;
+    const on = (e as { value?: string | number }).value === 'on';
+    const last = auto[auto.length - 1];
+    if (on) auto.push([e.tick, Infinity]);
+    else if (last && last[1] === Infinity) last[1] = e.tick;
+  }
+  let droppedAuto = 0;
 
   const data = new Float32Array(n * cols);
   let rows = 0;
@@ -294,6 +306,11 @@ export function flightTable(run: Run, def: MissionDef | null, world: { heightAt(
     const nextIsStrike = part + 1 < parts.length && stages[parts[part + 1]!.stage]?.type === 'strike' && parts[part + 1]!.tick - tick <= STRIKE_MARGIN;
     if (stage?.type === 'strike' || nextIsStrike) {
       dropped++;
+      continue;
+    }
+    // Nor the stretches the drone flew by itself: the action there is not the pilot's.
+    if (auto.some(([from, to]) => tick >= from && tick < to)) {
+      droppedAuto++;
       continue;
     }
 
@@ -372,7 +389,7 @@ export function flightTable(run: Run, def: MissionDef | null, world: { heightAt(
     rows++;
   }
   if (rows === 0) return null;
-  return { rows, columns: cols, data: data.subarray(0, rows * cols), droppedStrike: dropped };
+  return { rows, columns: cols, data: data.subarray(0, rows * cols), droppedStrike: dropped, droppedAuto };
 }
 
 // ------------------------------------------------------------------ files
@@ -428,6 +445,8 @@ export interface IndexRow {
   crashes: number;
   rows: number;
   rows_dropped_strike: number;
+  /** Samples left out because the drone was flying itself back on its GPS. */
+  rows_dropped_autopilot: number;
   refly: ReflyVerdict;
   refly_error_m: number | null;
   /** Path of the table, relative to the index; empty when the flight was left out. */
@@ -438,7 +457,7 @@ export interface IndexRow {
 
 export const INDEX_COLUMNS: (keyof IndexRow)[] = [
   'id', 'pilot', 'attempt', 'kind', 'task', 'assist', 'input', 'quad', 'airframe', 'parts', 'mass_kg', 'thrust_to_weight', 'video_delay_ms', 'study', 'view', 'browser', 'game', 'started_at', 'received_at', 'seconds', 'fps',
-  'ended', 'completed', 'score', 'stars', 'medal', 'task_time', 'crashes', 'rows', 'rows_dropped_strike', 'refly', 'refly_error_m', 'file', 'left_out',
+  'ended', 'completed', 'score', 'stars', 'medal', 'task_time', 'crashes', 'rows', 'rows_dropped_strike', 'rows_dropped_autopilot', 'refly', 'refly_error_m', 'file', 'left_out',
 ];
 
 function cell(v: unknown): string {
@@ -493,6 +512,7 @@ export async function exportFlight(row: StoredRun, attempt: number, src: Source,
     crashes: row.crashes,
     rows: 0,
     rows_dropped_strike: 0,
+    rows_dropped_autopilot: 0,
     refly: 'skipped',
     refly_error_m: null,
     file: '',
@@ -541,6 +561,7 @@ export async function exportFlight(row: StoredRun, attempt: number, src: Source,
   }
   index.rows = table.rows;
   index.rows_dropped_strike = table.droppedStrike;
+  index.rows_dropped_autopilot = table.droppedAuto;
   index.file = `flights/${row.id}.npy`;
   return { index, file: npy(table) };
 }
@@ -597,6 +618,7 @@ Things to know before training on it:
 - **The action in a row is the one in force at that instant.** The sticks were read once per rendered frame (column \`fps\` of the index), so at 30 frames a second the action changes at most every 33 ms.
 - **Split on \`episode\`.** A new episode is a fresh drone on the pad after the last one was lost; the rows either side are not consecutive flight.
 - **Rows are missing where a strike stage was flown** (\`rows_dropped_strike\` in the index). Time jumps there; split on gaps in \`t\` as well.
+- **Rows are missing where the drone flew itself** (\`rows_dropped_autopilot\`): a drone with a GPS that loses its picture to a jammer returns on its own, and those sticks are not a person's.
 - **The goal** is where the task was sending the pilot: the next marker, the next landing circle, the pad when returning, the nearest thing still to be marked. It is NaN in lessons, in free flight, and for things that move.
 - Frames: world +X east, +Y up, +Z south. Heading 0 faces -Z. The quaternion turns body axes (+X right, +Y up, -Z forward) into world axes.
 

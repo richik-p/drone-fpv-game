@@ -1,4 +1,4 @@
-// Every airframe, test-flown in a real browser from the workshop: arm, climb, fly forward, let go, in third person.
+// Every airframe, test-flown in a real browser: arm, climb, fly forward, let go, in third person.
 // usage: node tools/airframes-test.cjs <output-dir> [airframe ...]
 const { chromium } = require('playwright');
 const fs = require('fs');
@@ -40,15 +40,10 @@ const ALL = ['freestyle5', 'whoop75', 'cine35', 'racer5', 'longrange7'];
     await page.waitForFunction((t0) => window.__sticktime.debugRun.header.ticks > t0, t + n, { timeout: 600000 });
   };
 
-  let first = true;
   for (const id of which) {
-    await g(([a, xp]) => window.__sticktime.debugWorkshop(a, xp), [id, first ? 5000 : 0]);
-    first = false;
-    await page.waitForSelector('.screen.workshop .ws-slot');
-    await page.waitForTimeout(700);
-    const name = (await page.locator('.ws-tab.on .ws-tab-name').count()) > 0 ? await page.locator('.ws-tab.on .ws-tab-name').innerText() : id;
-    await page.screenshot({ path: `${out}/${id}-bench.png` });
-    await page.getByRole('button', { name: /Test flight/ }).click();
+    // Flown straight from a test hook: two of the airframes are earned by completing operations, not by experience.
+    const name = id;
+    await g((a) => window.__sticktime.debugTestFlight(a), id);
     await page.waitForFunction(() => window.__sticktime.debugState.state === 'flying', null, { timeout: 60000 });
     await page.waitForTimeout(600);
     const header = await g(() => window.__sticktime.debugRun.header);
@@ -80,11 +75,8 @@ const ALL = ['freestyle5', 'whoop75', 'cine35', 'racer5', 'longrange7'];
       const err = await g(() => window.__sticktime.debugReflyError);
       check(err !== null && err <= 0.002, `${name}: the recording re-flies to within ${err} m`);
     }
-    await page.keyboard.press('Escape');
-    await page.waitForFunction(() => window.__sticktime.debugState.state === 'paused', null, { timeout: 60000 });
-    await page.locator('.screen .btn.quiet').last().click();
-    await page.waitForTimeout(400);
   }
+  await g(() => window.__sticktime.debugTestFlight(null));
   console.log(errors.length ? `page errors:\n${errors.join('\n')}` : 'no page errors');
   if (errors.length) failures.push('page errors');
   console.log(failures.length ? `FAILED (${failures.length}):\n - ${failures.join('\n - ')}` : 'PASS');

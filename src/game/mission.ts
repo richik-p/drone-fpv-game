@@ -70,6 +70,10 @@ export const STRIKE_CRASH_GROW = 1.2;
 
 /** Seconds at rest inside a drop circle for a delivery to count. */
 export const DELIVER_REST_TIME = 0.8;
+/** A GPS return ends when the picture has been at least this good for this long (s), or within this distance of the pad (m). */
+export const RESCUE_SIGNAL = 0.7;
+export const RESCUE_HOLD = 1;
+export const RESCUE_HOME = 12;
 /** With a cargo hook: a delivery counts from a hover below this height and this speed (m, m/s). */
 export const HOOK_HEIGHT = 3;
 export const HOOK_SPEED = 1.2;
@@ -244,6 +248,8 @@ export interface MissionOptions {
   tagRange?: number;
   /** The drone carries a cargo hook: supplies can be set down from a low, slow hover. */
   hook?: boolean;
+  /** The drone can find its own way back (a GPS, on an assist that can fly it): jammed, it returns instead of being lost, once per drone. */
+  rescue?: boolean;
 }
 
 export class MissionSession implements MissionRuntime {
@@ -297,6 +303,16 @@ export class MissionSession implements MissionRuntime {
   /** How far a target can be marked from with this drone's camera (m). */
   readonly tagRange: number;
   private readonly hook: boolean;
+  private readonly canRescue: boolean;
+  /** This drone still has its one return. */
+  private rescueLeft = false;
+  private rescueOn = false;
+  /** Seconds the picture has been good again during a return. */
+  private rescueClear = 0;
+
+  get rescuing(): boolean {
+    return this.rescueOn;
+  }
   private markersAt = -1;
   private pointsCheckpoints = 0;
   private pointsTags = 0;
@@ -309,6 +325,8 @@ export class MissionSession implements MissionRuntime {
     this.assist = opts.assist;
     this.tagRange = TAG_RANGE * Math.max(0.5, opts.tagRange ?? 1);
     this.hook = opts.hook === true;
+    this.canRescue = opts.rescue === true;
+    this.rescueLeft = this.canRescue;
     const tilt = opts.cameraTilt * DEG;
     this.camY = Math.sin(tilt);
     this.camZ = -Math.cos(tilt);
@@ -440,6 +458,9 @@ export class MissionSession implements MissionRuntime {
     this.rest = 0;
     this.sightAt.fill(-1);
     this.lookAt.fill(-1);
+    // A fresh drone has its own return.
+    this.rescueLeft = this.canRescue;
+    this.rescueOn = false;
   }
 
   /** The pilot quit. */
@@ -746,6 +767,18 @@ export class MissionSession implements MissionRuntime {
     }
     const ops = this.ops;
     ops.signal += (raw - ops.signal) * (1 - Math.exp(-dt * 8));
+    if (this.rescueOn) {
+      // The drone is flying itself and needs no picture. It hands back once the picture has held for a moment, or it is home, or it is down.
+      this.jamTime = 0;
+      this.rescueClear = raw > RESCUE_SIGNAL ? this.rescueClear + dt : 0;
+      const home = Math.hypot(pos.x - this.def.launch.x, pos.z - this.def.launch.z) < RESCUE_HOME;
+      if (this.rescueClear >= RESCUE_HOLD || home || !quad.armed || quad.crashed) {
+        this.rescueOn = false;
+        this.events.push({ type: 'rescue', on: false });
+        if (quad.armed && !quad.crashed) this.say('Picture back. You have control', 'good', 3);
+      }
+      return false;
+    }
     if (!quad.armed) {
       this.jamTime = Math.max(0, this.jamTime - dt);
       return false;
@@ -753,6 +786,16 @@ export class MissionSession implements MissionRuntime {
     if (raw < JAMMER_DEAD_SIGNAL) this.jamTime += dt;
     else this.jamTime = Math.max(0, this.jamTime - dt);
     if (this.jamTime >= JAMMER_LOSS_TIME) {
+      if (this.rescueLeft) {
+        // A GPS: no picture, but the drone knows where the pad is. Once.
+        this.rescueLeft = false;
+        this.rescueOn = true;
+        this.rescueClear = 0;
+        this.jamTime = 0;
+        this.events.push({ type: 'rescue', on: true });
+        this.say('Picture lost. Returning on GPS', 'bad', 4);
+        return false;
+      }
       ops.signal = 0;
       this.loseDrone('jammed', quad);
       return true;

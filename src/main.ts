@@ -33,6 +33,7 @@ import { QUAD_PRESETS, type QuadParams } from './sim/params';
 import { AIRFRAMES, CATALOGUE_VERSION, buildQuad, type AirframeId, type Build, type Loadout, type SlotId } from './sim/parts';
 import { bench } from './sim/bench';
 import { Workshop, xpForFreeFlight, xpForLesson, xpForOperation, type XpAward } from './game/workshop';
+import { rescueSticks } from './game/rescue';
 import { WorkshopScreen, xpPanel } from './ui/workshop';
 import { Quad } from './sim/quad';
 import { EASY_RATES, type RatesProfile } from './sim/rates';
@@ -119,6 +120,9 @@ function newRunId(): string {
 }
 
 /** Throttle command at which this airframe hovers, 0..1 (thrust goes with the square of the command). */
+/** The sticks of a drone flying itself back (see game/rescue.ts). */
+const RESCUE: Sticks = { roll: 0, pitch: 0, yaw: 0, throttle: 0.5 };
+
 function hoverThrottle(p: QuadParams): number {
   const command = Math.sqrt((p.mass * 9.80665) / (p.motors.length * p.maxThrust));
   return Math.max(0.05, Math.min(0.9, (command - p.idle) / (1 - p.idle)));
@@ -203,6 +207,8 @@ class Game {
   /** Airframes, their levels and the builds saved on them. */
   private readonly workshop = new Workshop(this.store, { operationDone: (id) => this.campaign.get(id).bestStars >= 1 });
   private workshopScreen: WorkshopScreen | null = null;
+  /** A build put in by a test hook, flown instead of the bench's whatever is unlocked. */
+  private forcedBuild: Build | null = null;
   /** Set for a pilot the lab has pinned to the stock five-inch (see loadStudy). */
   private readonly study = loadStudy(this.store);
   /** The build being flown: null on a reference aircraft (flight school). */
@@ -488,6 +494,7 @@ class Game {
 
   /** What operations and free flight are flown on: the build on the bench, or for a study flight the stock five-inch. */
   private flightBuild(): Build {
+    if (this.forcedBuild) return this.forcedBuild;
     return this.study === 'stock' ? buildQuad('freestyle5') : this.workshop.build();
   }
 
@@ -1234,7 +1241,9 @@ class Game {
     // A stronger link holds its picture a little closer to a jammer (a rule of this game; none is immune).
     const jam = build ? build.link.jamScale : 1;
     const flown = jam === 1 ? def : { ...def, jammers: def.jammers.map((j) => ({ ...j, radius: j.radius * jam })) };
-    const mission = new MissionSession(flown, this.world, { cameraTilt: this.settings.cameraTilt, assist, tagRange: build?.features.tagRange, hook: build?.features.hook });
+    // A GPS can fly the drone back out of a jammer, on the assist that can be flown by its own sticks.
+    const rescue = build !== null && build.features.posHold && assist === 'easy';
+    const mission = new MissionSession(flown, this.world, { cameraTilt: this.settings.cameraTilt, assist, tagRange: build?.features.tagRange, hook: build?.features.hook, rescue });
     this.mission = mission;
     this.view.setLayout(mission.layout, true);
     this.view.setMission(mission);
@@ -1512,10 +1521,13 @@ class Game {
     const from = this.debugSticks ?? inp.sticks;
     if (this.debugSticks && !this.debugSendScripted) this.scripted = true;
     const sticks = this.simSticks;
-    sticks.roll = Math.fround(from.roll);
-    sticks.pitch = Math.fround(from.pitch);
-    sticks.yaw = Math.fround(from.yaw);
-    sticks.throttle = Math.fround(from.throttle);
+    // Flying itself back on its GPS: the drone's own sticks take the place of the pilot's, and are what is recorded.
+    if (mission && mission.rescuing) rescueSticks(quad, mission.def.launch, RESCUE);
+    const flown = mission && mission.rescuing ? RESCUE : from;
+    sticks.roll = Math.fround(flown.roll);
+    sticks.pitch = Math.fround(flown.pitch);
+    sticks.yaw = Math.fround(flown.yaw);
+    sticks.throttle = Math.fround(flown.throttle);
     const inputRate = Math.round(Math.max(20, Math.min(360, this.fps)));
     quad.fc.setInputRate(inputRate);
     const rec = this.recorder;
@@ -1720,6 +1732,11 @@ class Game {
           this.recorder?.note('stage', e.index);
           this.say(mission.hud.objectiveText, 'info', 3);
           this.audio.beep(988, 0.1, 0.1);
+          break;
+        case 'rescue':
+          // Marked in the recording: between these two notes the sticks are the drone's, not the pilot's.
+          this.recorder?.note('rescue', e.on ? 'on' : 'off');
+          this.audio.beep(e.on ? 440 : 880, 0.18, 0.1);
           break;
         case 'droneLost':
           this.recorder?.note('lost', e.reason);
@@ -2097,6 +2114,15 @@ class Game {
     return build;
   }
 
+  /** Free flight on any build, whatever is unlocked: for test-flying every airframe. Null goes back to the bench's build. */
+  debugTestFlight(airframe: AirframeId | null, parts: Partial<Loadout> | null = null): string | null {
+    this.forcedBuild = airframe ? buildQuad(airframe, parts) : null;
+    if (!airframe) return null;
+    this.freeFrom = 'free';
+    this.startFree();
+    return this.forcedBuild?.code ?? null;
+  }
+
   /** Fit parts to the active airframe's current build, as the workshop screen would (locked parts are refused). Returns the build that will be flown. */
   debugEquip(parts: Partial<Loadout>): { code: string; mass: number; parts: Loadout; posHold: boolean; range: number } {
     const id = this.workshop.airframe;
@@ -2206,6 +2232,10 @@ class Game {
       exposure: m.ops.exposure,
       seen: m.ops.seen,
       signal: m.ops.signal,
+      rescuing: m.rescuing,
+      jammers: m.def.jammers,
+      launch: m.def.launch,
+      awaiting: m.awaitingRespawn,
       targets: m.targets.map((t) => ({ id: t.def.id, kind: t.def.kind, x: t.x, y: t.y, z: t.z, heading: t.heading, done: t.done, progress: t.progress })),
       gates: m.layout.gates.map((g) => ({ x: g.cx, y: g.cy, z: g.cz, ground: g.ground })),
       launch: m.layout.spawn,

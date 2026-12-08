@@ -195,6 +195,31 @@ describe('a flight laid out for training', () => {
     expect(t.data[col('stage')]).toBe(0);
   });
 
+  it('leaves out the stretches in which the drone flew itself back on its GPS', () => {
+    // The free flight, with a return written in from a quarter of the way to half way, and another left open at the end.
+    const n = free.header.ticks;
+    const from = Math.floor(n / 4);
+    const to = Math.floor(n / 2);
+    const tail = Math.floor((n * 7) / 8);
+    const notes = (list: [number, string][]): Run['events'] => list.map(([tick, value]) => ({ tick, type: 'note', name: 'rescue', value }) as Run['events'][number]);
+    const once: Run = { ...free, events: [...free.events, ...notes([[from, 'on'], [to, 'off']])] };
+    const whole = flightTable(free, null, arena.world)!;
+    const t = flightTable(once, null, arena.world)!;
+    expect(whole.droppedAuto).toBe(0);
+    expect(t.droppedAuto).toBeGreaterThan(0);
+    expect(t.rows + t.droppedAuto).toBe(whole.rows);
+    // Exactly the samples inside the stretch are gone: no row's time falls in it.
+    const times = Array.from({ length: t.rows }, (_, i) => t.data[i * t.columns + col('t')]!);
+    expect(times.some((x) => x >= from / 1000 && x < to / 1000)).toBe(false);
+    expect(times.some((x) => x < from / 1000)).toBe(true);
+    expect(times.some((x) => x >= to / 1000)).toBe(true);
+    // A return that never ended (the drone was lost, or the flight was left) runs to the end of the recording.
+    const open: Run = { ...free, events: [...free.events, ...notes([[tail, 'on']])] };
+    const cut = flightTable(open, null, arena.world)!;
+    const last = cut.data[(cut.rows - 1) * cut.columns + col('t')]!;
+    expect(last).toBeLessThan(tail / 1000);
+  });
+
   it('starts a new episode with each fresh drone', () => {
     // The free flight, with a second spawn written in half way.
     const half = Math.floor(free.header.ticks / 2);
@@ -350,16 +375,16 @@ describe('the index and the data sheet', () => {
   const line = (over: Partial<IndexRow>): IndexRow => ({
     id: 'a', pilot: 'p001', attempt: 1, kind: 'operation', task: 'basic', assist: 'easy', input: 'keyboard', quad: 'freestyle5', airframe: 'freestyle5', parts: '', mass_kg: 0.68, thrust_to_weight: 9.3, video_delay_ms: null, study: '', view: 'fpv', browser: 'chrome', game: BUILD,
     started_at: '2026-12-07T10:00:00Z', received_at: '2026-12-07T10:02:00Z', seconds: 61.5, fps: 59.94, ended: 'completed', completed: true, score: 1700, stars: 3, medal: '',
-    task_time: 60.25, crashes: 0, rows: 3075, rows_dropped_strike: 0, refly: 'exact', refly_error_m: 0.00001234567, file: 'flights/a.npy', left_out: '', ...over,
+    task_time: 60.25, crashes: 0, rows: 3075, rows_dropped_strike: 0, rows_dropped_autopilot: 0, refly: 'exact', refly_error_m: 0.00001234567, file: 'flights/a.npy', left_out: '', ...over,
   });
 
   it('writes a CSV that survives commas and quotes', () => {
     const csv = indexCsv([line({}), line({ id: 'b', file: '', left_out: 'the recording, "b", could not be read', score: null })]);
     const lines = csv.trim().split('\n');
     expect(lines).toHaveLength(3);
-    expect(lines[0]!.split(',')).toHaveLength(34);
+    expect(lines[0]!.split(',')).toHaveLength(35);
     expect(lines[1]).toContain('a,p001,1,operation,basic,easy,keyboard');
-    expect(lines[1]).toContain(',61.5,59.94,completed,true,1700,3,,60.25,0,3075,0,exact,0.000012,flights/a.npy,');
+    expect(lines[1]).toContain(',61.5,59.94,completed,true,1700,3,,60.25,0,3075,0,0,exact,0.000012,flights/a.npy,');
     expect(lines[2]!.endsWith(',"the recording, ""b"", could not be read"')).toBe(true);
   });
 

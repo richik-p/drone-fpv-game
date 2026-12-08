@@ -158,7 +158,7 @@ const PART_LIST: Part[] = [
 
   // ----- avionics
   { id: 'av-baro', slot: 'avionics', name: 'Barometer', note: 'Height hold: what the Easy assist flies on.', mass: 0, avionics: { posHold: false, watts: 0 } },
-  { id: 'av-gps', slot: 'avionics', name: 'GPS', note: 'Position hold: on the Easy assist, let go of the stick and the drone stops and stays.', mass: 13, avionics: { posHold: true, watts: 0.6 } },
+  { id: 'av-gps', slot: 'avionics', name: 'GPS', note: 'On the Easy assist: let go of the stick and the drone stops and stays, and one that loses its picture to a jammer flies itself back out, once.', mass: 13, avionics: { posHold: true, watts: 0.6 } },
 
   // ----- payload
   { id: 'pay-none', slot: 'payload', name: 'Empty', note: 'Nothing on the mount.', mass: 0, payload: { kind: 'none', tagRange: 1, hook: false, drag: 0 } },
@@ -767,7 +767,10 @@ export function fullThrottleSag(p: QuadParams): number {
 /** What a part does that no figure on the spec sheet shows. */
 export function partPerks(part: Part): { text: string; good: boolean }[] {
   const out: { text: string; good: boolean }[] = [];
-  if (part.avionics?.posHold) out.push({ text: 'Position hold on the Easy assist', good: true });
+  if (part.avionics?.posHold) {
+    out.push({ text: 'Position hold on the Easy assist', good: true });
+    out.push({ text: 'Returns by itself when jammed, once per drone', good: true });
+  }
   if (part.payload && part.payload.tagRange > 1) out.push({ text: `Mark targets from ${Math.round((part.payload.tagRange - 1) * 100)} % further`, good: true });
   if (part.payload?.hook) out.push({ text: 'Deliver from a low hover', good: true });
   if (part.video?.kind === 'digital') out.push({ text: 'Picture stays clean to the edge of range', good: true });

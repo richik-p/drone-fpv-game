@@ -172,6 +172,44 @@ const fs = require('fs');
   check(/picture is clear to/i.test(brief), 'and says so when the build is short of picture range for the operation');
   await page.screenshot({ path: `${out}/07-briefing.png` });
 
+  // ----- 8. The study link: the lab pins a pilot to the stock five-inch, whatever is on the bench.
+  const base = process.env.BASE_URL || 'http://127.0.0.1:5173/';
+  const open = async (query) => {
+    await page.goto(base + query, { waitUntil: 'load', timeout: 120000 });
+    await page.waitForFunction(() => !!window.__sticktime, null, { timeout: 240000 });
+    await page.waitForTimeout(900);
+    await page.addStyleTag({ content: '.perf{display:none!important}' });
+  };
+  await open('?study=stock');
+  check((await build()).code === fitted.code, 'the pilot still has a built drone saved on the bench');
+  const studyTitle = await page.locator('.screen.title').innerText();
+  check(!/workshop/i.test(studyTitle) && /study flights/i.test(studyTitle), 'with the study link the title has no workshop and says these are study flights');
+  await page.screenshot({ path: `${out}/08-study-title.png` });
+  await g(() => window.__sticktime.debugStart(null));
+  await page.waitForTimeout(500);
+  const pinnedFree = await g(() => window.__sticktime.debugRun.header);
+  check(pinnedFree.quad === 'freestyle5' && pinnedFree.study === 'stock' && pinnedFree.build.params.battery.cells === 6, `a free flight is on the stock five-inch and the recording says it is a study flight (quad ${pinnedFree.quad}, study ${pinnedFree.study})`);
+  await g(() => window.__sticktime.debugStart('first-light'));
+  await page.waitForTimeout(500);
+  const pinnedOp = await g(() => window.__sticktime.debugRun.header);
+  check(pinnedOp.quad === 'freestyle5' && pinnedOp.study === 'stock', 'so is an operation');
+  await g(() => window.__sticktime.debugWorkshop());
+  await page.waitForTimeout(400);
+  check((await state()) !== 'workshop', 'the workshop cannot be opened');
+  // The setting stays without the link, and the other link undoes it.
+  await open('');
+  await g(() => window.__sticktime.debugStart(null));
+  await page.waitForTimeout(500);
+  check((await g(() => window.__sticktime.debugRun.header.study)) === 'stock', 'it stays set when the game is opened again without the link');
+  await open('?study=off');
+  await g(() => window.__sticktime.debugStart(null));
+  await page.waitForTimeout(500);
+  const freed = await g(() => window.__sticktime.debugRun.header);
+  check(freed.quad === fitted.code && freed.study === undefined, `?study=off gives the pilot their own build back (${freed.quad})`);
+  await g(() => window.__sticktime.debugWorkshop());
+  await page.waitForTimeout(400);
+  check((await state()) === 'workshop', 'and the workshop opens again');
+
   console.log(errors.length ? `page errors:\n${errors.join('\n')}` : 'no page errors');
   if (errors.length) failures.push('page errors');
   console.log(failures.length ? `FAILED (${failures.length}):\n - ${failures.join('\n - ')}` : 'PASS');
