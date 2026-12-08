@@ -2234,7 +2234,6 @@ class Game {
       signal: m.ops.signal,
       rescuing: m.rescuing,
       jammers: m.def.jammers,
-      launch: m.def.launch,
       awaiting: m.awaitingRespawn,
       targets: m.targets.map((t) => ({ id: t.def.id, kind: t.def.kind, x: t.x, y: t.y, z: t.z, heading: t.heading, done: t.done, progress: t.progress })),
       gates: m.layout.gates.map((g) => ({ x: g.cx, y: g.cy, z: g.cz, ground: g.ground })),
