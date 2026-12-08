@@ -68,6 +68,7 @@ create policy "the game may add a flight" on public.runs
 -- ---------------------------------------------------------------- leaderboard (public)
 
 -- Each pilot's best completed flight of each operation. Only these columns are public.
+-- (quad names the aircraft: a reference aircraft's key, or the code of a build from the workshop.)
 create or replace view public.leaderboard as
   select distinct on (r.task, r.username)
     r.task,
@@ -76,12 +77,31 @@ create or replace view public.leaderboard as
     r.stars,
     r.task_time as time,
     r.assist,
-    r.created_at
+    r.created_at,
+    r.quad
   from public.runs r
   where r.kind = 'operation' and r.completed and r.score is not null
   order by r.task, r.username, r.score desc, r.task_time asc;
 
 grant select on public.leaderboard to anon, authenticated;
+
+-- The same, counting only flights on the stock five-inch: the one aircraft every pilot has,
+-- so equipment and skill can be told apart.
+create or replace view public.leaderboard_stock as
+  select distinct on (r.task, r.username)
+    r.task,
+    r.username,
+    r.score,
+    r.stars,
+    r.task_time as time,
+    r.assist,
+    r.created_at,
+    r.quad
+  from public.runs r
+  where r.kind = 'operation' and r.completed and r.score is not null and r.quad = 'freestyle5'
+  order by r.task, r.username, r.score desc, r.task_time asc;
+
+grant select on public.leaderboard_stock to anon, authenticated;
 
 -- ---------------------------------------------------------------- recordings (private files)
 

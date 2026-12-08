@@ -63,6 +63,8 @@ export interface RunHeader {
   quad: string;
   /** The workshop build that was flown. Absent on a reference aircraft. */
   build?: BuildRecord;
+  /** "stock": the pilot was pinned to the stock five-inch by the lab's study link. Absent otherwise. */
+  study?: string;
   /** The flight controller's settings, as given to the simulation. */
   controller: Partial<ControllerConfig>;
   /** FPV camera uptilt (deg): what "ahead" looked like to the pilot. */

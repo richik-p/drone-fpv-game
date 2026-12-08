@@ -52,7 +52,12 @@ export interface LeaderRow {
   stars: number | null;
   time: number | null;
   assist: string | null;
+  /** The aircraft: a reference aircraft's key or a build's code. Absent from a database that does not publish it yet. */
+  quad?: string | null;
 }
+
+/** Thrown when the board asked for is not in the database (yet): the owner has a small script to run. */
+export class NoSuchBoard extends Error {}
 
 export interface QueuedRun {
   id: string;
@@ -304,10 +309,23 @@ export class Uploader {
     return new Error(text);
   }
 
-  /** The best completed flight of each pilot on one operation, best first. */
-  async leaderboard(task: string, limit = 20): Promise<LeaderRow[]> {
-    const q = `select=username,score,stars,time,assist&task=eq.${encodeURIComponent(task)}&order=score.desc,time.asc&limit=${limit}`;
-    const res = await this.fetchImpl(`${this.backend.url}/rest/v1/leaderboard?${q}`, { headers: this.headers({ Accept: 'application/json' }) });
+  /**
+   * The best completed flight of each pilot on one operation, best first.
+   * With `stockOnly`, counting only flights on the stock five-inch.
+   *
+   * A database set up before the workshop existed has no aircraft column and
+   * no stock board until its owner runs supabase/leaderboard-builds.sql. The
+   * main board then comes back without aircraft; the stock board is refused
+   * with NoSuchBoard.
+   */
+  async leaderboard(task: string, limit = 20, stockOnly = false): Promise<LeaderRow[]> {
+    const view = stockOnly ? 'leaderboard_stock' : 'leaderboard';
+    const ask = (columns: string): Promise<Response> =>
+      this.fetchImpl(`${this.backend.url}/rest/v1/${view}?select=${columns}&task=eq.${encodeURIComponent(task)}&order=score.desc,time.asc&limit=${limit}`, { headers: this.headers({ Accept: 'application/json' }) });
+    let res = await ask('username,score,stars,time,assist,quad');
+    if (stockOnly && (res.status === 404 || res.status === 400)) throw new NoSuchBoard('The stock-only board is not set up in the flight database yet.');
+    // An older database: the same board, without the aircraft.
+    if (res.status === 400) res = await ask('username,score,stars,time,assist');
     if (!res.ok) throw await this.failure(res, 'the request for the leaderboard');
     return (await res.json()) as LeaderRow[];
   }

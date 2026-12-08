@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import type { Backend } from '../src/telemetry/config';
 import { RunRecorder } from '../src/telemetry/recorder';
 import { decodeRun, type Run } from '../src/telemetry/run';
-import { browserFamily, MemoryQueue, pilotName, runRow, Uploader, type Compress } from '../src/telemetry/upload';
+import { browserFamily, MemoryQueue, NoSuchBoard, pilotName, runRow, Uploader, type Compress } from '../src/telemetry/upload';
 import { DEFAULT_RATES } from '../src/sim/rates';
 import { World } from '../src/sim/world';
 import { makeQuad, sticks } from './helpers';
@@ -293,7 +293,32 @@ describe('the leaderboard', () => {
     const up = new Uploader(BACKEND, new MemoryQueue(), s.fetchImpl, plain, 'chrome');
     expect(await up.leaderboard('first-light', 10)).toEqual(rows);
     expect(s.calls[0]!.method).toBe('GET');
-    expect(s.calls[0]!.url).toBe('https://db.example/rest/v1/leaderboard?select=username,score,stars,time,assist&task=eq.first-light&order=score.desc,time.asc&limit=10');
+    expect(s.calls[0]!.url).toBe('https://db.example/rest/v1/leaderboard?select=username,score,stars,time,assist,quad&task=eq.first-light&order=score.desc,time.asc&limit=10');
+  });
+
+  it('asks the stock five-inch board when told to', async () => {
+    const rows = [{ username: 'p001', score: 1500, stars: 2, time: 130, assist: 'easy', quad: 'freestyle5' }];
+    const s = server(() => json(200, rows));
+    const up = new Uploader(BACKEND, new MemoryQueue(), s.fetchImpl, plain, 'chrome');
+    expect(await up.leaderboard('first-light', 10, true)).toEqual(rows);
+    expect(s.calls[0]!.url).toBe('https://db.example/rest/v1/leaderboard_stock?select=username,score,stars,time,assist,quad&task=eq.first-light&order=score.desc,time.asc&limit=10');
+  });
+
+  it('still reads the board of a database that does not publish the aircraft yet', async () => {
+    const rows = [{ username: 'p001', score: 1800, stars: 3, time: 120, assist: 'acro' }];
+    // PostgREST answers a column the view does not have with a 400.
+    const s = server((call) => (call.url.includes(',quad') ? json(400, { code: '42703', message: 'column leaderboard.quad does not exist' }) : json(200, rows)));
+    const up = new Uploader(BACKEND, new MemoryQueue(), s.fetchImpl, plain, 'chrome');
+    expect(await up.leaderboard('first-light', 10)).toEqual(rows);
+    expect(s.calls).toHaveLength(2);
+    expect(s.calls[1]!.url).toBe('https://db.example/rest/v1/leaderboard?select=username,score,stars,time,assist&task=eq.first-light&order=score.desc,time.asc&limit=10');
+  });
+
+  it('says so when the stock board is not set up yet, and does not pass another board off as it', async () => {
+    const s = server(() => json(404, { code: 'PGRST205', message: "Could not find the table 'public.leaderboard_stock' in the schema cache" }));
+    const up = new Uploader(BACKEND, new MemoryQueue(), s.fetchImpl, plain, 'chrome');
+    await expect(up.leaderboard('first-light', 10, true)).rejects.toBeInstanceOf(NoSuchBoard);
+    expect(s.calls).toHaveLength(1);
   });
 
   it('reports a failure in plain words', async () => {

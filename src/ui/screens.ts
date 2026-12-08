@@ -201,6 +201,8 @@ export interface TitleModel {
   /** Recorded flights not yet sent. */
   waiting: number;
   workshop: Workshop;
+  /** A study flight: the pilot is pinned to the stock aircraft, and the workshop is closed. */
+  study?: boolean;
 }
 
 export interface TitleActions {
@@ -262,7 +264,7 @@ export function titleScreen(m: TitleModel, a: TitleActions): HTMLElement {
       btn('Operations', a.operations, { index: '01', small: `${stars.earned} / ${stars.possible} stars` }),
       btn('Flight school', a.school, { index: '02', small: `${passed} / ${LESSONS.length} passed` }),
       btn('Free flight', a.freeFlight, { index: '03', small: 'no task' }),
-      btn('Workshop', a.workshop, { index: '04', small: workshopLine(m.workshop) }),
+      m.study ? null : btn('Workshop', a.workshop, { index: '04', small: workshopLine(m.workshop) }),
     ),
     h(
       'nav',
@@ -272,7 +274,13 @@ export function titleScreen(m: TitleModel, a: TitleActions): HTMLElement {
       btn('Leaderboard', a.leaderboard, { compact: true }),
       btn('How it works', a.info, { compact: true }),
     ),
-    h('div', { class: 'chips' }, pilotChip(m.pilot, m.waiting, a.pilot), controllerChip(m.controller, a.setup)),
+    h(
+      'div',
+      { class: 'chips' },
+      pilotChip(m.pilot, m.waiting, a.pilot),
+      controllerChip(m.controller, a.setup),
+      m.study ? h('span', { class: 'chip', title: 'You were given a study link: operations and free flight are flown on the stock five-inch, so every pilot in the study has the same aircraft.' }, 'Study flights: stock aircraft') : null,
+    ),
   );
 
   return h('div', { class: 'screen title' }, dock);
@@ -562,7 +570,7 @@ export function missionBriefingScreen(
   controller: ControllerStatus,
   drawMap: (canvas: HTMLCanvasElement) => void,
   view: 'fpv' | 'chase',
-  a: { fly(): void; back(): void; setup(): void; assist(v: Assist): void; view(v: 'fpv' | 'chase'): void; workshop(): void },
+  a: { fly(): void; back(): void; setup(): void; assist(v: Assist): void; view(v: 'fpv' | 'chase'): void; workshop: (() => void) | null },
   /** The build from the workshop that will be flown; null when the operation sets its own aircraft. */
   aircraft: { name: string; detail: string; caution?: string } | null = null,
 ): HTMLElement {
@@ -1214,18 +1222,18 @@ export function settingsScreen(settings: Settings, a: { changed(): void; close()
 // ------------------------------------------------------------------ free flight
 
 /** The build that will be flown, with the way to change it. */
-function aircraftBlock(aircraft: { name: string; detail: string; caution?: string }, workshop: () => void, beside = false): HTMLElement {
+function aircraftBlock(aircraft: { name: string; detail: string; caution?: string }, workshop: (() => void) | null, beside = false): HTMLElement {
   return h(
     'div',
     { class: beside ? 'aircraft beside' : 'aircraft' },
     h('div', null, h('b', null, aircraft.name), h('div', { class: 'detail' }, aircraft.detail), aircraft.caution ? h('div', { class: 'detail caution' }, aircraft.caution) : null),
-    btn('Workshop', workshop, { compact: true }),
+    workshop ? btn('Workshop', workshop, { compact: true }) : null,
   );
 }
 
 export function freeFlightScreen(
   settings: Settings,
-  a: { changed(): void; fly(): void; back(): void; workshop(): void },
+  a: { changed(): void; fly(): void; back(): void; workshop: (() => void) | null },
   /** The build from the workshop that will be flown. */
   aircraft: { name: string; detail: string },
   /** What the free flight just ended earned the airframe, if anything. */

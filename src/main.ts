@@ -21,7 +21,7 @@ import { RunRecorder } from './telemetry/recorder';
 import { refly } from './telemetry/refly';
 import { blankStateSample, encodeRun, runSeconds, sampleState, sampleSticks, type Run, type RunKind } from './telemetry/run';
 import { BACKEND } from './telemetry/config';
-import { browserCompress, browserFamily, makeQueue, pilotName, Uploader, type RunEnding } from './telemetry/upload';
+import { browserCompress, browserFamily, makeQueue, NoSuchBoard, pilotName, Uploader, type RunEnding } from './telemetry/upload';
 import { ASSIST_INFO, missionReach } from './game/missionTypes';
 import { LeaderboardScreen, pilotScreen } from './ui/pilot';
 import { ReplayScreen } from './ui/replay';
@@ -69,6 +69,24 @@ const CALM: WindConfig = { speed: 0, heading: 0, gust: 0 };
 const ANGLE_TILT = 50;
 
 const PILOT_KEY = 'sticktime.pilot';
+
+/**
+ * A study flight: a pilot the lab has asked to fly the same aircraft as
+ * everyone else. Set by opening the game once with `?study=stock` (the link
+ * the lab hands out) and kept in the browser; `?study=off` clears it.
+ */
+const STUDY_KEY = 'sticktime.study';
+
+function loadStudy(store: { getItem(k: string): string | null; setItem(k: string, v: string): void; removeItem(k: string): void }): 'stock' | null {
+  try {
+    const asked = new URLSearchParams(window.location.search).get('study');
+    if (asked === 'stock') store.setItem(STUDY_KEY, 'stock');
+    else if (asked === 'off') store.removeItem(STUDY_KEY);
+    return store.getItem(STUDY_KEY) === 'stock' ? 'stock' : null;
+  } catch {
+    return null;
+  }
+}
 
 function loadPilot(store: { getItem(k: string): string | null }): string | null {
   try {
@@ -185,6 +203,8 @@ class Game {
   /** Airframes, their levels and the builds saved on them. */
   private readonly workshop = new Workshop(this.store, { operationDone: (id) => this.campaign.get(id).bestStars >= 1 });
   private workshopScreen: WorkshopScreen | null = null;
+  /** Set for a pilot the lab has pinned to the stock five-inch (see loadStudy). */
+  private readonly study = loadStudy(this.store);
   /** The build being flown: null on a reference aircraft (flight school). */
   private build: Build | null = null;
   /** What the last flight earned its airframe, for the screen after it. */
@@ -236,7 +256,7 @@ class Game {
   private runSent = false;
   /** The flight was driven by a test hook, not a person: it is never sent. */
   private scripted = false;
-  private leaderboard: { screen: LeaderboardScreen; from: 'menu' | 'mdebrief'; task: string } | null = null;
+  private leaderboard: { screen: LeaderboardScreen; from: 'menu' | 'mdebrief'; task: string; stockOnly: boolean } | null = null;
   /** The sticks as the simulation is given them: rounded to 32 bits, so a recording holds exactly what was flown. */
   private readonly simSticks: Sticks = { roll: 0, pitch: 0, yaw: 0, throttle: 0 };
   /** A recorded flight being played back. */
@@ -437,7 +457,7 @@ class Game {
     const next = this.nextMission();
     this.setScreen(
       titleScreen(
-        { progress: this.progress, campaign: this.campaign, missions: this.missions, controller: c, nextMission: next, pilot: this.callsign, waiting: this.uploader.status.waiting, workshop: this.workshop },
+        { progress: this.progress, campaign: this.campaign, missions: this.missions, controller: c, nextMission: next, pilot: this.callsign, waiting: this.uploader.status.waiting, workshop: this.workshop, study: this.study !== null },
         {
           play: () => (next ? this.showMissionBriefing(next) : this.showOperations()),
           operations: () => this.showOperations(),
@@ -466,8 +486,18 @@ class Game {
     );
   }
 
+  /** What operations and free flight are flown on: the build on the bench, or for a study flight the stock five-inch. */
+  private flightBuild(): Build {
+    return this.study === 'stock' ? buildQuad('freestyle5') : this.workshop.build();
+  }
+
   /** The workshop: the drone on the bench, its parts, its levels. */
   private showWorkshop(): void {
+    // A study flight has nothing to choose.
+    if (this.study) {
+      this.showMenu();
+      return;
+    }
     this.endFlight();
     this.state = 'workshop';
     const view = this.view;
@@ -546,7 +576,7 @@ class Game {
             this.settings.camera = v;
             saveSettings(this.store, this.settings);
           },
-          workshop: () => this.showWorkshop(),
+          workshop: this.study ? null : () => this.showWorkshop(),
         },
         // The guided first flight is flown on the reference drone, so there is nothing to choose.
         def.tutorial ? null : this.aircraftLine(def),
@@ -626,7 +656,7 @@ class Game {
             this.startFree();
           },
           back: () => this.showMenu(),
-          workshop: () => this.showWorkshop(),
+          workshop: this.study ? null : () => this.showWorkshop(),
         },
         this.aircraftLine(),
         this.awardPanel(),
@@ -737,7 +767,8 @@ class Game {
   /** What the flight just flown earned its airframe, as a panel for the screen after it. A level gained is heard. */
   private awardPanel(): HTMLElement | null {
     const a = this.lastAward;
-    if (!a) return null;
+    // A study flight has no workshop to open anything in.
+    if (!a || this.study) return null;
     if (a.levelAfter > a.levelBefore) this.audio.ui('level');
     else if (a.unlocked.length > 0) this.audio.ui('unlock');
     return xpPanel(a);
@@ -746,7 +777,7 @@ class Game {
   /** The aircraft the next operation or free flight will be flown on, in a line, for the screens before a flight. */
   private aircraftLine(def?: MissionDef): { name: string; detail: string; caution: string } {
     const w = this.workshop;
-    const b = w.build();
+    const b = this.flightBuild();
     const s = bench(b);
     const saved = w.current(b.airframe);
     // Is this build short of what the operation asks? Said plainly, never enforced: the pilot may know better.
@@ -759,7 +790,7 @@ class Game {
       if (s.sheet.hoverMin * 60 < def.parTime * 1.5) cautions.push(`About ${s.sheet.hoverMin.toFixed(1)} min in the air for an operation that takes ${Math.round(def.parTime / 6) / 10} min flown well.`);
     }
     return {
-      name: `${AIRFRAMES[b.airframe].name} · ${b.stock ? 'stock' : saved.name}`,
+      name: `${AIRFRAMES[b.airframe].name} · ${this.study ? 'stock, for the study' : b.stock ? 'stock' : saved.name}`,
       detail: `${s.character}. ${Math.round(s.sheet.weight)} g, ${s.sheet.twr.toFixed(1)} : 1, about ${Math.round(s.sheet.hoverMin)} min in the air.`,
       caution: cautions.join(' '),
     };
@@ -884,9 +915,16 @@ class Game {
       selected,
       this.callsign,
       assists,
-      { task: (id) => this.loadLeaderboard(id), back: () => this.closeLeaderboard() },
+      {
+        task: (id) => this.loadLeaderboard(id),
+        back: () => this.closeLeaderboard(),
+        board: (stockOnly) => {
+          if (this.leaderboard) this.leaderboard.stockOnly = stockOnly;
+          this.loadLeaderboard(this.leaderboard?.task ?? selected);
+        },
+      },
     );
-    this.leaderboard = { screen, from, task: selected };
+    this.leaderboard = { screen, from, task: selected, stockOnly: false };
     this.setScreen(screen.el);
     this.loadLeaderboard(selected);
   }
@@ -895,14 +933,16 @@ class Game {
     const lb = this.leaderboard;
     if (!lb) return;
     lb.task = task;
+    const stockOnly = lb.stockOnly;
     lb.screen.loading();
-    this.uploader.leaderboard(task, 25).then(
+    this.uploader.leaderboard(task, 25, stockOnly).then(
       (rows) => {
-        // The pilot may have picked another operation, or left, while this was on its way.
-        if (this.leaderboard === lb && lb.task === task) lb.screen.show(rows);
+        // The pilot may have picked another operation or board, or left, while this was on its way.
+        if (this.leaderboard === lb && lb.task === task && lb.stockOnly === stockOnly) lb.screen.show(rows);
       },
-      () => {
-        if (this.leaderboard === lb && lb.task === task) lb.screen.fail('The leaderboard could not be reached. Check the connection and try again.');
+      (e) => {
+        if (this.leaderboard !== lb || lb.task !== task || lb.stockOnly !== stockOnly) return;
+        lb.screen.fail(e instanceof NoSuchBoard ? 'This board is not set up in the flight database yet. The board for any aircraft is.' : 'The leaderboard could not be reached. Check the connection and try again.');
       },
     );
   }
@@ -1118,6 +1158,7 @@ class Game {
       task: o.run.task,
       assist: o.run.assist,
       quad: key,
+      ...(this.study ? { study: this.study } : {}),
       // The build's own numbers go with the recording, so it re-flies exactly whatever the catalogue says later.
       ...(build
         ? { build: { airframe: build.airframe, parts: { ...build.parts }, finish: build.finish, catalogue: CATALOGUE_VERSION, params: JSON.parse(JSON.stringify(build.params)) as QuadParams, link: { ...build.link }, features: { ...build.features } } }
@@ -1189,7 +1230,7 @@ class Game {
     // The tutorial is written for the Easy assist.
     const assist: Assist = def.tutorial ? 'easy' : this.settings.opsAssist;
     // The guided first flight is on the reference five-inch; every other operation is flown on the build from the workshop.
-    const build = def.tutorial ? null : this.workshop.build();
+    const build = def.tutorial ? null : this.flightBuild();
     // A stronger link holds its picture a little closer to a jammer (a rule of this game; none is immune).
     const jam = build ? build.link.jamScale : 1;
     const flown = jam === 1 ? def : { ...def, jammers: def.jammers.map((j) => ({ ...j, radius: j.radius * jam })) };
@@ -1278,7 +1319,7 @@ class Game {
     const y = this.world.heightAt(start.x, start.z) + SPAWN_HEIGHT;
     this.configureFlight({
       run: { kind: 'free', task: null, assist: st.freeAssist },
-      quad: this.workshop.build(),
+      quad: this.flightBuild(),
       mode: st.freeAssist === 'angle' ? 'angle' : 'acro',
       trainer: st.freeAssist === 'limit' ? 55 : 0,
       easy: st.freeAssist === 'easy',

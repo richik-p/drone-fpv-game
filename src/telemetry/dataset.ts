@@ -410,6 +410,8 @@ export interface IndexRow {
   mass_kg: number | null;
   thrust_to_weight: number | null;
   video_delay_ms: number | null;
+  /** "stock" when the pilot was pinned to the stock five-inch by the lab's study link; empty otherwise. */
+  study: string;
   view: string;
   browser: string;
   game: string;
@@ -435,7 +437,7 @@ export interface IndexRow {
 }
 
 export const INDEX_COLUMNS: (keyof IndexRow)[] = [
-  'id', 'pilot', 'attempt', 'kind', 'task', 'assist', 'input', 'quad', 'airframe', 'parts', 'mass_kg', 'thrust_to_weight', 'video_delay_ms', 'view', 'browser', 'game', 'started_at', 'received_at', 'seconds', 'fps',
+  'id', 'pilot', 'attempt', 'kind', 'task', 'assist', 'input', 'quad', 'airframe', 'parts', 'mass_kg', 'thrust_to_weight', 'video_delay_ms', 'study', 'view', 'browser', 'game', 'started_at', 'received_at', 'seconds', 'fps',
   'ended', 'completed', 'score', 'stars', 'medal', 'task_time', 'crashes', 'rows', 'rows_dropped_strike', 'refly', 'refly_error_m', 'file', 'left_out',
 ];
 
@@ -474,6 +476,7 @@ export async function exportFlight(row: StoredRun, attempt: number, src: Source,
     mass_kg: null,
     thrust_to_weight: null,
     video_delay_ms: null,
+    study: '',
     view: row.view,
     browser: row.browser,
     game: row.game,
@@ -509,6 +512,7 @@ export async function exportFlight(row: StoredRun, attempt: number, src: Source,
   // What was flown, from the recording itself.
   const flown = runParams(run.header);
   const build = run.header.build;
+  index.study = run.header.study ?? '';
   if (build) {
     index.airframe = build.airframe;
     index.parts = Object.entries(build.parts).map(([slot, part]) => `${slot}=${part}`).join(';');
@@ -604,7 +608,7 @@ Things to know before training on it:
 
 ## The aircraft
 
-Pilots can fly builds they put together in the game's workshop, so **the dynamics differ between flights**. \`quad\` names exactly what was flown: a reference aircraft (\`freestyle5\`, \`whoop\`) or a build's code (\`freestyle5-3fa91c\`: the same code is the same parts). \`airframe\` is the airframe underneath, \`parts\` the parts, and \`mass_kg\` and \`thrust_to_weight\` (all motors at full throttle and nominal voltage, no sag) are a first idea of how it flew. The full flight model of a build is in its recording's header. Lessons of the flight school are always flown on a reference aircraft. \`video_delay_ms\` is how late the pilot's picture was on a build (15 on the analog link every reference aircraft has): it changes what the pilot could react to, not what the aircraft did. Split or condition on the aircraft before comparing pilots.
+Pilots can fly builds they put together in the game's workshop, so **the dynamics differ between flights**. \`quad\` names exactly what was flown: a reference aircraft (\`freestyle5\`, \`whoop\`) or a build's code (\`freestyle5-3fa91c\`: the same code is the same parts). \`airframe\` is the airframe underneath, \`parts\` the parts, and \`mass_kg\` and \`thrust_to_weight\` (all motors at full throttle and nominal voltage, no sag) are a first idea of how it flew. The full flight model of a build is in its recording's header. Lessons of the flight school are always flown on a reference aircraft. \`video_delay_ms\` is how late the pilot's picture was on a build (15 on the analog link every reference aircraft has): it changes what the pilot could react to, not what the aircraft did. Split or condition on the aircraft before comparing pilots. \`study\` is \`stock\` for a pilot who was given the study link (\`?study=stock\`): their operations and free flights are all on the stock five-inch, and they had no workshop.
 
 ## What is not here
 

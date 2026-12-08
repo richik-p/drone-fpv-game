@@ -7,6 +7,7 @@
 import { PGlite } from '@electric-sql/pglite';
 import { beforeAll, describe, expect, it } from 'vitest';
 import schema from '../supabase/schema.sql?raw';
+import upgrade from '../supabase/leaderboard-builds.sql?raw';
 
 let db: PGlite;
 
@@ -85,7 +86,36 @@ describe('database access with the public key', () => {
     ]);
     const cols = Object.keys((await db.query(`select * from public.leaderboard limit 1`)).rows[0] as object).sort();
     // Nothing but these leaves the database: no file paths, no ids.
-    expect(cols).toEqual(['assist', 'created_at', 'score', 'stars', 'task', 'time', 'username']);
+    expect(cols).toEqual(['assist', 'created_at', 'quad', 'score', 'stars', 'task', 'time', 'username']);
+  });
+
+  it('has a second board that counts only flights on the stock five-inch', async () => {
+    // Two more flights by fox_2 on first-light, both better than their stock 1650: one on a build, one on a stock racer.
+    await db.exec('reset role');
+    await db.exec('set role anon');
+    await db.query(flight(901, 'fox_2', 'first-light', 2900, 70).replace("'freestyle5'", "'freestyle5-3fa91c'"));
+    await db.query(flight(902, 'fox_2', 'first-light', 2700, 75).replace("'freestyle5'", "'racer5'"));
+    const all = await db.query<{ username: string; score: number; quad: string }>(`select username, score, quad from public.leaderboard where task = 'first-light' order by score desc`);
+    expect(all.rows.map((r) => [r.username, r.score, r.quad])).toEqual([
+      ['fox_2', 2900, 'freestyle5-3fa91c'],
+      ['p001', 1800, 'freestyle5'],
+    ]);
+    const stock = await db.query<{ username: string; score: number; quad: string }>(`select username, score, quad from public.leaderboard_stock where task = 'first-light' order by score desc`);
+    expect(stock.rows.map((r) => [r.username, r.score, r.quad])).toEqual([
+      ['p001', 1800, 'freestyle5'],
+      ['fox_2', 1650, 'freestyle5'],
+    ]);
+    const cols = Object.keys(stock.rows.length ? ((await db.query(`select * from public.leaderboard_stock limit 1`)).rows[0] as object) : {}).sort();
+    expect(cols).toEqual(['assist', 'created_at', 'quad', 'score', 'stars', 'task', 'time', 'username']);
+  });
+
+  it('the small script for an older database gives the same two boards, and can be run twice', async () => {
+    await db.exec('reset role');
+    await db.exec(upgrade);
+    await db.exec(upgrade);
+    await db.exec('set role anon');
+    expect((await db.query(`select * from public.leaderboard_stock where task = 'first-light'`)).rows).toHaveLength(2);
+    expect((await db.query(`select quad from public.leaderboard where task = 'first-light'`)).rows).toHaveLength(2);
   });
 
   it('adds a recording file to the runs bucket and cannot list or read recordings', async () => {
@@ -98,7 +128,7 @@ describe('database access with the public key', () => {
 
   it('keeps everything for the owner', async () => {
     await db.exec('reset role');
-    expect((await db.query<{ n: number }>('select count(*)::int as n from public.runs')).rows[0]!.n).toBe(5);
+    expect((await db.query<{ n: number }>('select count(*)::int as n from public.runs')).rows[0]!.n).toBe(7);
     expect((await db.query<{ n: number }>('select count(*)::int as n from storage.objects')).rows[0]!.n).toBe(1);
     const b = (await db.query<{ public: boolean; file_size_limit: number }>(`select public, file_size_limit::int as file_size_limit from storage.buckets where id = 'runs'`)).rows[0]!;
     expect(b.public).toBe(false);
