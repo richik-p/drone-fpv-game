@@ -22,7 +22,7 @@ import { refly } from './telemetry/refly';
 import { blankStateSample, encodeRun, runSeconds, sampleState, sampleSticks, type Run, type RunKind } from './telemetry/run';
 import { BACKEND } from './telemetry/config';
 import { browserCompress, browserFamily, makeQueue, NoSuchBoard, pilotName, Uploader, type RunEnding } from './telemetry/upload';
-import { ASSIST_INFO, missionReach } from './game/missionTypes';
+import { ASSIST_INFO, missionLoad, missionReach } from './game/missionTypes';
 import { LeaderboardScreen, pilotScreen } from './ui/pilot';
 import { ReplayScreen } from './ui/replay';
 import { InputManager, type InputFrame } from './input/manager';
@@ -796,6 +796,14 @@ class Game {
       // Past about one and a half times its range an analog picture is more noise than picture; a digital one is gone sooner.
       const usable = s.sheet.range * (b.link.digital ? 1.25 : 1.6);
       if (reach > usable) cautions.push(`The far end is ${Math.round(reach)} m away and this build's picture is clear to ${Math.round(s.sheet.range)} m.`);
+      // Supplies are weight: what is left of the build's thrust with them on board.
+      const supplies = missionLoad(def);
+      if (supplies > 0) {
+        const loaded = (s.sheet.twr * b.params.mass) / (b.params.mass + supplies);
+        const grams = Math.round(supplies * 1000);
+        if (loaded < 1.6) cautions.push(`This build cannot lift the ${grams} g of supplies.`);
+        else if (loaded < 2.6) cautions.push(`With the ${grams} g of supplies on board it has ${loaded.toFixed(1)} : 1 of thrust: it will climb and stop slowly.`);
+      }
       if (s.sheet.hoverMin * 60 < def.parTime * 1.5) cautions.push(`About ${s.sheet.hoverMin.toFixed(1)} min in the air for an operation that takes ${Math.round(def.parTime / 6) / 10} min flown well.`);
     }
     return {
@@ -2103,9 +2111,9 @@ class Game {
     return this.quad.arm(this.debugSticks ?? this.input.frame.sticks);
   }
 
-  get debugQuad(): { agl: number; vy: number; onGround: boolean; armed: boolean; x: number; z: number } {
+  get debugQuad(): { agl: number; vy: number; onGround: boolean; armed: boolean; x: number; z: number; load: number } {
     const q = this.quad;
-    return { agl: q.agl, vy: q.vel.y, onGround: q.onGround, armed: q.armed, x: q.pos.x, z: q.pos.z };
+    return { agl: q.agl, vy: q.vel.y, onGround: q.onGround, armed: q.armed, x: q.pos.x, z: q.pos.z, load: q.load };
   }
 
   get debugResult(): unknown {

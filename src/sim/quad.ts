@@ -134,6 +134,12 @@ export class Quad {
   armed = false;
   crashed = false;
   crashReason: CrashReason = null;
+  /**
+   * Extra mass carried at the centre of mass (kg): supplies on a delivery.
+   * The game sets it between ticks; a fresh drone starts with none. The flight
+   * controller is not told: like a real one, it finds the aircraft heavier.
+   */
+  load = 0;
 
   readonly effects: EffectToggles = { propWash: true, groundEffect: true, batterySag: true, wind: true };
 
@@ -212,6 +218,7 @@ export class Quad {
     this.armed = false;
     this.crashed = false;
     this.crashReason = null;
+    this.load = 0;
     this.propWash = 0;
     this.maxImpact = 0;
     this.lastImpact = 0;
@@ -268,6 +275,8 @@ export class Quad {
   step(dt: number, sticks: Sticks, world: SimWorld): void {
     const p = this.params;
     const q = this.quat;
+    // The aircraft and whatever it carries. (With no load this is the aircraft's own mass, to the bit.)
+    const mass = p.mass + this.load;
 
     // ----- attitude and gyro in pilot axes
     up.set(0, 1, 0).applyQuaternion(q);
@@ -380,7 +389,7 @@ export class Quad {
     // Prop wash: descending along the thrust axis into the rotor's own wake.
     let wash = 0;
     if (this.effects.propWash) {
-      const tAvg = Math.max(this.lastTotalThrust / 4, p.mass * GRAVITY * 0.08);
+      const tAvg = Math.max(this.lastTotalThrust / 4, mass * GRAVITY * 0.08);
       const vInduced = Math.sqrt(tAvg / (2 * AIR_DENSITY * discArea));
       const descent = -vBody.y / vInduced;
       const lateral = Math.hypot(vBody.x, vBody.z) / vInduced;
@@ -443,9 +452,9 @@ export class Quad {
       -qd * p.dragArea.y * vBody.y + thrustSum,
       -qd * p.dragArea.z * vBody.z - rot * vBody.z,
     );
-    this.gForce = fBody.length() / (p.mass * GRAVITY);
+    this.gForce = fBody.length() / (mass * GRAVITY);
     force.copy(fBody).applyQuaternion(q);
-    force.y -= p.mass * GRAVITY;
+    force.y -= mass * GRAVITY;
 
     const wMag = w.length();
     tqX -= p.angularDrag * wMag * w.x;
@@ -453,7 +462,7 @@ export class Quad {
     tqZ -= p.angularDrag * wMag * w.z;
 
     // ----- integrate velocities (semi-implicit Euler)
-    this.vel.addScaledVector(force, dt / p.mass);
+    this.vel.addScaledVector(force, dt / mass);
     const I = p.inertia;
     const gx = w.y * I.z * w.z - w.z * I.y * w.y;
     const gy = w.z * I.x * w.x - w.x * I.z * w.z;
@@ -509,10 +518,11 @@ export class Quad {
     }
 
     const q = this.quat;
-    const kSpring = p.mass * 9000;
-    const kDamp = p.mass * 55;
+    const mass = p.mass + this.load;
+    const kSpring = mass * 9000;
+    const kDamp = mass * 55;
     const mu = 0.7;
-    const invM = 1 / p.mass;
+    const invM = 1 / mass;
     let obstacleImpact = 0;
     let groundImpact = 0;
     const wasCrashed = this.crashed;
@@ -740,7 +750,7 @@ export class Quad {
   }
 
   private applyImpulse(r: Vector3, n: Vector3, j: number): void {
-    this.vel.addScaledVector(n, j / this.params.mass);
+    this.vel.addScaledVector(n, j / (this.params.mass + this.load));
     tmpA.crossVectors(r, n).multiplyScalar(j);
     this.addWorldAngularImpulse(tmpA, 1);
   }

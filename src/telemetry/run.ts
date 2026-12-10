@@ -111,6 +111,8 @@ export type RunEvent =
   /** Armed or disarmed by the game (the pilot, or the mission taking a lost drone out). Applies before the tick. */
   | { tick: number; type: 'arm' }
   | { tick: number; type: 'disarm' }
+  /** What the quad carries changed (supplies taken on, or set down): its extra mass from this tick on (kg). A fresh drone carries none until told. */
+  | { tick: number; type: 'load'; kg: number }
   /** For the reader only: `crash` with its cause, `checkpoint`, `marked`, `delivered`, `lost`, `view`. */
   | { tick: number; type: 'note'; name: string; value?: string | number };
 

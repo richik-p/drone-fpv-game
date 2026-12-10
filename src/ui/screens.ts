@@ -5,7 +5,7 @@
 
 import type { Sticks } from '../sim/controller';
 import { rankFor, type CampaignStore } from '../game/campaign';
-import { ASSIST_INFO, ASSIST_ORDER, type Assist, type CampaignProgress, type MissionDef, type MissionResult } from '../game/missionTypes';
+import { ASSIST_INFO, ASSIST_ORDER, missionLoad, type Assist, type CampaignProgress, type MissionDef, type MissionResult } from '../game/missionTypes';
 import type { Settings } from '../game/settings';
 import type { InputManager, InputSource } from '../input/manager';
 import { MappingWizard, sticksFromProfile, WIZARD_PROMPTS, type InputProfile } from '../input/profile';
@@ -581,6 +581,7 @@ export function missionBriefingScreen(
   const facts = [
     `${def.drones} drones`,
     strikes > 0 ? `${strikes} to destroy` : null,
+    missionLoad(def) > 0 ? `${Math.round(missionLoad(def) * 1000)} g of supplies to carry` : null,
     `Time limit ${Math.floor(def.timeLimit / 60)}:${String(def.timeLimit % 60).padStart(2, '0')}`,
     `A good time is ${def.parTime} s`,
     def.lookouts.length > 0 ? `${def.lookouts.length} sentry ${def.lookouts.length === 1 ? 'post' : 'posts'}` : 'No sentry posts',

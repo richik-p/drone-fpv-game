@@ -28,6 +28,7 @@ import {
   JAMMER_MAST_HEIGHT,
   JAMMER_MAST_RADIUS,
   LOOKOUT_TOWER_RADIUS,
+  SUPPLY_MASS,
   TARGET_SHAPE,
   type Assist,
   type MissionDef,
@@ -602,6 +603,10 @@ describe('deliveries and the return', () => {
 
   it('needs the quad on the ground, inside the circle and still, for long enough', () => {
     const { s, q } = make(def);
+    // The drone starts with both loads on board.
+    expect(s.carried).toBeCloseTo(2 * SUPPLY_MASS, 9);
+    run(s, q, 0.01);
+    expect(q.load).toBeCloseTo(2 * SUPPLY_MASS, 9);
     // Hovering over it does not count.
     place(q, 30, 1, 0);
     run(s, q, 1.5);
@@ -629,10 +634,16 @@ describe('deliveries and the return', () => {
     expect(ev).toContainEqual({ type: 'score', points: POINTS_DELIVERY, text: 'Delivered' });
     expect(s.hud.activePad).toBe(2);
     expect(s.hud.progressText).toBe('1 / 2');
-    expect(s.hud.message?.text).toBe('Delivered: North post');
+    expect(s.hud.message?.text).toBe('Delivered: North post. 120 g lighter');
 
+    // One load down, one still on board.
+    expect(s.carried).toBeCloseTo(SUPPLY_MASS, 9);
+    expect(q.load).toBeCloseTo(SUPPLY_MASS, 9);
     place(q, 60, SPAWN_HEIGHT, 0, { onGround: true });
+    // (Putting a drone down by hand empties it; the mission loads it again on its next step.)
     run(s, q, DELIVER_REST_TIME + 0.03);
+    expect(s.carried).toBe(0);
+    expect(q.load).toBe(0);
     expect(take(s)).toContainEqual({ type: 'delivered', index: 1 });
     expect(s.hud.objectiveText).toBe('Come home');
     expect(s.ops.score).toBe(2 * POINTS_DELIVERY);

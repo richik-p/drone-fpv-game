@@ -55,6 +55,8 @@ export class RunRecorder {
 
   /** Whether the quad was armed when the simulation last finished a tick. */
   private armedAfter = false;
+  /** What the quad carried when the simulation last finished a tick (kg). */
+  private loadAfter = 0;
   private lastCrashed = false;
 
   constructor(start: RunStart) {
@@ -112,6 +114,9 @@ export class RunRecorder {
   spawn(quad: Quad, heading: number): void {
     this.events.push({ tick: this.ticks, type: 'spawn', x: quad.pos.x, y: quad.pos.y, z: quad.pos.z, heading, usedMah: quad.battery.usedMah });
     this.armedAfter = quad.armed;
+    this.loadAfter = quad.load;
+    // A drone put down already carrying something says so, since a fresh one carries nothing.
+    if (quad.load !== 0) this.events.push({ tick: this.ticks, type: 'load', kg: quad.load });
     this.lastCrashed = false;
     // The first sample of a flight, and of every fresh drone, is the quad on its pad.
     if (this.stateCount === 0 || this.ticks % STATE_EVERY === 0) this.sample(quad, true);
@@ -122,6 +127,10 @@ export class RunRecorder {
     if (quad.armed !== this.armedAfter) {
       this.events.push({ tick: this.ticks, type: quad.armed ? 'arm' : 'disarm' });
       this.armedAfter = quad.armed;
+    }
+    if (quad.load !== this.loadAfter) {
+      this.events.push({ tick: this.ticks, type: 'load', kg: quad.load });
+      this.loadAfter = quad.load;
     }
   }
 

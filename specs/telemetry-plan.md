@@ -304,7 +304,7 @@ since, limit; test pilots `zz-test-...` are left out by default):
    flight when the operation has nothing else. An operation this build does
    not know is left out whole, because its strike stages cannot be told apart;
 5. write `flights/<id>.npy`: a float32 array, one row per state sample (50 a
-   second), 31 columns: time, episode, stage, state (position, attitude,
+   second), 32 columns: time, episode, stage, state (position, attitude,
    velocity, body rates, motors, battery, flags), goal, and the action (the
    four sticks in force at that instant).
 

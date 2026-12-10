@@ -4,7 +4,7 @@
 import { describe, expect, it } from 'vitest';
 import { MissionSession, DELIVER_REST_TIME, HOOK_HEIGHT, POINTS_DELIVERY, RESCUE_HOLD, RESCUE_HOME, TAG_RANGE } from '../src/game/mission';
 import { RESCUE_MIN_HEIGHT, rescueSticks } from '../src/game/rescue';
-import type { MissionDef } from '../src/game/missionTypes';
+import { missionLoad, type MissionDef } from '../src/game/missionTypes';
 import { buildMissions } from '../src/game/missions';
 import { BUILD_SLOTS, LEVEL_XP, WORKSHOP_KEY, Workshop, xpForFreeFlight, xpForLesson, xpForOperation } from '../src/game/workshop';
 import { addSceneryColliders, buildScenery } from '../src/sim/map';
@@ -557,5 +557,105 @@ describe('what parts do in flight', () => {
     expect(f('av-flow')).toMatchObject({ posHold: true, posHoldMax: 8, rescue: false, surface: true });
     // The limit is a plain number, so it survives being stored with a recording.
     expect(JSON.parse(JSON.stringify(f('av-gps'))).posHoldMax).toBe(f('av-gps').posHoldMax);
+  });
+
+  // ------------------------------------------------------------------ supplies have weight
+
+  it('a load makes the aircraft heavier in every way that weight shows', () => {
+    const b = buildQuad('freestyle5');
+    const w = new World({ flat: 0 });
+    /** Vertical acceleration on a thrust stand at full throttle, and height lost in a second with the motors off. */
+    const measure = (load: number): { punch: number; drop: number } => {
+      const q = new Quad(b.params, { mode: 'acro' });
+      q.effects.wind = false;
+      q.effects.groundEffect = false;
+      q.reset(0, 50, 0);
+      q.load = load;
+      q.forceArm();
+      let punch = 0;
+      for (let i = 0; i < 400; i++) {
+        const before = q.vel.y;
+        q.step(0.001, { roll: 0, pitch: 0, yaw: 0, throttle: 1 }, w);
+        if (i === 399) punch = (q.vel.y - before) / 0.001;
+        q.vel.set(0, 0, 0);
+        q.pos.set(0, 50, 0);
+      }
+      const f = new Quad(b.params, { mode: 'acro' });
+      f.reset(0, 50, 0);
+      f.load = load;
+      for (let i = 0; i < 1000; i++) f.step(0.001, { roll: 0, pitch: 0, yaw: 0, throttle: 0 }, w);
+      return { punch, drop: 50 - f.pos.y };
+    };
+    const empty = measure(0);
+    const loaded = measure(0.36);
+    // The same thrust moves more mass: (a + g) goes with one over the mass.
+    expect((loaded.punch + 9.80665) / (empty.punch + 9.80665)).toBeCloseTo(b.params.mass / (b.params.mass + 0.36), 2);
+    // Things fall alike whatever they weigh.
+    expect(loaded.drop).toBeCloseTo(empty.drop, 1);
+  });
+
+  it('the Easy assist still holds its height with a load on, and a fresh drone carries nothing', () => {
+    const b = buildQuad('freestyle5');
+    const w = new World({ flat: 0 });
+    const q = new Quad(b.params, { mode: 'angle', altHold: true, angleLimit: 30 });
+    q.effects.wind = false;
+    q.reset(0, 12, 0);
+    q.load = 0.36;
+    q.forceArm();
+    for (let i = 0; i < 6000; i++) q.step(0.001, { roll: 0, pitch: 0, yaw: 0, throttle: 0.5 }, w);
+    expect(Math.abs(q.pos.y - 12)).toBeLessThan(0.8);
+    expect(Math.abs(q.vel.y)).toBeLessThan(0.1);
+    // Setting it down in the air (a hook) does not throw the drone upward for long.
+    q.load = 0;
+    for (let i = 0; i < 4000; i++) q.step(0.001, { roll: 0, pitch: 0, yaw: 0, throttle: 0.5 }, w);
+    expect(Math.abs(q.pos.y - 12)).toBeLessThan(1.5);
+    expect(Math.abs(q.vel.y)).toBeLessThan(0.1);
+    q.load = 0.36;
+    q.reset(0, 12, 0);
+    expect(q.load).toBe(0);
+  });
+
+  it('every operation that carries supplies can be flown on the stock five-inch with thrust to spare', () => {
+    const stock = buildQuad('freestyle5');
+    const twr = (4 * stock.params.maxThrust) / (stock.params.mass * 9.80665);
+    let carrying = 0;
+    for (const m of buildMissions(buildScenery(new World()))) {
+      const kg = missionLoad(m);
+      if (kg === 0) continue;
+      carrying++;
+      expect(kg, m.id).toBeLessThan(0.6);
+      expect((twr * stock.params.mass) / (stock.params.mass + kg), `${m.id} with ${kg} kg`).toBeGreaterThan(4);
+    }
+    expect(carrying).toBeGreaterThan(0);
+  });
+
+  it('a loaded drone takes off from the pad on the Easy assist', () => {
+    /** Height reached this many seconds after the climb stick is pushed, from rest on the ground. */
+    const takeOff = (load: number, seconds: number): Quad => {
+      const w = new World({ flat: 0 });
+      const q = new Quad(buildQuad('freestyle5').params, { mode: 'angle', altHold: true, angleLimit: 30 });
+      q.effects.wind = false;
+      q.reset(0, 0.06, 0);
+      for (let i = 0; i < 500; i++) q.step(0.001, { roll: 0, pitch: 0, yaw: 0, throttle: 0.5 }, w);
+      q.load = load;
+      expect(q.arm({ roll: 0, pitch: 0, yaw: 0, throttle: 0.5 })).toBeNull();
+      // Armed with the stick at rest it sits on the pad with the motors idling.
+      for (let i = 0; i < 300; i++) q.step(0.001, { roll: 0, pitch: 0, yaw: 0, throttle: 0.5 }, w);
+      expect(q.fc.landed).toBe(true);
+      expect(q.onGround).toBe(true);
+      for (let i = 0; i < seconds * 1000; i++) q.step(0.001, { roll: 0, pitch: 0, yaw: 0, throttle: 1 }, w);
+      return q;
+    };
+    // Empty, and with one, two and three deliveries on board: all of them leave the ground and climb at the rate asked.
+    for (const load of [0, 0.12, 0.24, 0.36]) {
+      const q = takeOff(load, 2);
+      expect(q.agl, `${load} kg: ${q.agl.toFixed(2)} m after two seconds`).toBeGreaterThan(3);
+      expect(q.vel.y, `${load} kg`).toBeGreaterThan(3);
+      expect(q.vel.y, `${load} kg`).toBeLessThan(5);
+      expect(q.crashed).toBe(false);
+    }
+    // And it is prompt: a metre up within a second of asking, loaded or not.
+    expect(takeOff(0, 1).agl).toBeGreaterThan(1);
+    expect(takeOff(0.36, 1).agl).toBeGreaterThan(1);
   });
 });

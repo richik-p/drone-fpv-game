@@ -317,6 +317,29 @@ describe('flying a run again from its controls', () => {
     expectSame(quad, refly(decodeRun(encodeRun(run)), world, build.params));
   });
 
+  it('reproduces a flight that takes a load on and sets it down', () => {
+    const world = new World({ flat: 0 });
+    const s = start({ mode: 'angle', altHold: true, angleLimit: EASY_ANGLE_LIMIT, rates: DEFAULT_RATES });
+    let heavy: Quad | null = null;
+    const { run, quad } = fly(world, FREESTYLE_5IN, s, 12, (t, q) => {
+      // The game changes what the drone carries between frames: 240 g from just after the start, half of it gone at 6 s, the rest at 9 s.
+      q.load = t < 0.1 ? 0 : t < 6 ? 0.24 : t < 9 ? 0.12 : 0;
+      heavy = q;
+      return { arm: t > 0.3 && t < 0.33, sticks: { throttle: t < 0.5 ? 0.5 : t < 2.5 ? 1 : 0.5, roll: 0.2 * Math.sin(t), pitch: t > 3 ? 0.5 : 0, yaw: 0 } };
+    });
+    expect(heavy).toBe(quad);
+    const loads = run.events.filter((e) => e.type === 'load');
+    expect(loads.map((e) => (e as { kg: number }).kg)).toEqual([0.24, 0.12, 0]);
+    expect(quad.crashed).toBe(false);
+    // Through the file and back, and flown again: the same flight, loads and all.
+    const again = refly(decodeRun(encodeRun(run)), world, FREESTYLE_5IN);
+    expectSame(quad, again);
+    expect(again.load).toBe(0);
+    // Flown again without the loads it is a different flight: the weight was really in it.
+    const light = refly({ ...run, events: run.events.filter((e) => e.type !== 'load') }, world, FREESTYLE_5IN);
+    expect(Math.hypot(light.pos.x - quad.pos.x, light.pos.y - quad.pos.y, light.pos.z - quad.pos.z)).toBeGreaterThan(0.05);
+  });
+
   it('reproduces a crash, a fresh drone on the pad, and the flight after it', () => {
     const world = new World({ flat: 0 });
     // A wall to fly into.

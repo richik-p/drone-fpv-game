@@ -67,6 +67,18 @@ export interface DropDef {
   z: number;
   radius: number;
   label: string;
+  /** What is set down here (kg). Left out: SUPPLY_MASS. */
+  mass?: number;
+}
+
+/** What one delivery weighs when the operation does not say (kg): a first-aid pack, a radio battery. */
+export const SUPPLY_MASS = 0.12;
+
+/** Everything an operation asks the drone to carry at the start (kg). */
+export function missionLoad(def: MissionDef): number {
+  let kg = 0;
+  for (const s of def.stages) if (s.type === 'deliver') for (const d of s.drops) kg += d.mass ?? SUPPLY_MASS;
+  return kg;
 }
 
 /** Stages are done in order. Within a tag or strike stage the targets can be taken in any order. */
@@ -242,6 +254,8 @@ export interface MissionRuntime {
   readonly awaitingRespawn: boolean;
   /** The drone has lost its picture and is flying itself back on its GPS: the pilot's sticks are not in use. */
   readonly rescuing: boolean;
+  /** Supplies still to be delivered, which the drone is carrying (kg). */
+  readonly carried: number;
 }
 
 /** How far from the launch pad an operation takes the drone: the furthest checkpoint, target or drop (m, over the ground). */

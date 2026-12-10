@@ -19,6 +19,7 @@ import {
   JAMMER_MAST_HEIGHT,
   JAMMER_MAST_RADIUS,
   LOOKOUT_TOWER_RADIUS,
+  SUPPLY_MASS,
   TARGET_SHAPE,
   type Assist,
   type DroneLoss,
@@ -313,6 +314,18 @@ export class MissionSession implements MissionRuntime {
   get rescuing(): boolean {
     return this.rescueOn;
   }
+
+  /** Supplies not yet delivered: what the drone on the pad or in the air is carrying (kg). */
+  get carried(): number {
+    let kg = 0;
+    const stages = this.def.stages;
+    for (let i = this.stage; i < stages.length; i++) {
+      const s = stages[i]!;
+      if (s.type !== 'deliver') continue;
+      for (let k = i === this.stage ? this.stepIndex : 0; k < s.drops.length; k++) kg += s.drops[k]!.mass ?? SUPPLY_MASS;
+    }
+    return kg;
+  }
   private markersAt = -1;
   private pointsCheckpoints = 0;
   private pointsTags = 0;
@@ -475,6 +488,9 @@ export class MissionSession implements MissionRuntime {
     if (hud.phase === 'finished') return;
     this.clock += dt;
     const pos = quad.pos;
+    // The drone carries what is still to be delivered. (A lost drone's load is lost with it; the next one brings the rest.)
+    const load = this.awaiting ? 0 : this.carried;
+    if (quad.load !== load) quad.load = load;
 
     if (hud.phase === 'ready') {
       if (quad.armed) hud.phase = 'flying';
@@ -728,7 +744,7 @@ export class MissionSession implements MissionRuntime {
     if (this.rest >= DELIVER_REST_TIME) {
       this.events.push({ type: 'delivered', index: this.dropStart[this.stage] + this.stepIndex });
       this.award('delivery', POINTS_DELIVERY, 'Delivered');
-      this.say(`Delivered: ${d.label}`, 'good', 2.5);
+      this.say(`Delivered: ${d.label}. ${Math.round((d.mass ?? SUPPLY_MASS) * 1000)} g lighter`, 'good', 2.5);
       this.stepIndex++;
       this.rest = 0;
       this.markersAt = -1;

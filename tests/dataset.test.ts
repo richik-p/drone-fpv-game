@@ -220,6 +220,34 @@ describe('a flight laid out for training', () => {
     expect(last).toBeLessThan(tail / 1000);
   });
 
+  it('says what the drone was carrying, row by row', () => {
+    // The free flight, as if it had taken 240 g on at the start, set half of it down a third of the way in, and been replaced by a fresh drone later.
+    const n = free.header.ticks;
+    const a = Math.floor(n / 3);
+    const b = Math.floor((n * 2) / 3);
+    const loaded: Run = {
+      ...free,
+      events: [
+        ...free.events,
+        { tick: 1, type: 'load', kg: 0.24 },
+        { tick: a, type: 'load', kg: 0.12 },
+        { tick: b, type: 'spawn', x: 0, y: 1, z: 40, heading: 0, usedMah: 0 },
+      ].sort((p, q) => p.tick - q.tick) as Run['events'],
+    };
+    const t = flightTable(loaded, null, arena.world)!;
+    const at = (seconds: number): number => {
+      const i = Array.from({ length: t.rows }, (_, k) => k).find((k) => t.data[k * t.columns + col('t')]! >= seconds)!;
+      return t.data[i * t.columns + col('load')]!;
+    };
+    expect(at(0.1)).toBeCloseTo(0.24, 6);
+    expect(at(a / 1000 + 0.1)).toBeCloseTo(0.12, 6);
+    // A fresh drone carries nothing until the recording says it does.
+    expect(at(b / 1000 + 0.1)).toBe(0);
+    // And a flight that carried nothing says nothing.
+    const plain = flightTable(free, null, arena.world)!;
+    expect(plain.data[col('load')]).toBe(0);
+  });
+
   it('starts a new episode with each fresh drone', () => {
     // The free flight, with a second spawn written in half way.
     const half = Math.floor(free.header.ticks / 2);
@@ -394,7 +422,7 @@ describe('the index and the data sheet', () => {
     expect(sheet).toContain('by 2 pilots');
     expect(sheet).toContain('1 flights are listed in the index without one');
     expect(sheet).toContain('Filter: since = 2026-12-01');
-    expect(sheet).toContain('| 30 | `a_throttle` |');
+    expect(sheet).toContain('| 31 | `a_throttle` |');
     expect(sheet).toContain('| strike operation: not exported | 1 |');
     expect(sheet).toContain('| operation basic | 2 |');
     expect(sheet).toMatch(/never exported/);

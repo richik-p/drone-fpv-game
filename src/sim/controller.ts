@@ -360,7 +360,10 @@ export class FlightController {
     this.offGround = v.onGround ? 0 : this.offGround + dt;
     if (this.landed) {
       if (cmd > 0 || this.offGround > 0.35) this.landed = false;
-    } else if (v.onGround && (cmd < 0 || !this.flown)) {
+    } else if (v.onGround && (cmd < 0 || (!this.flown && cmd === 0))) {
+      // (Not while a climb is asked for: on the pad that would put it back to "landed" on every other
+      // tick, and the motors would only ever get half of what a take-off asks. An empty aircraft
+      // scraped off the ground on that; one carrying anything did not.)
       this.landed = true;
     }
     if (this.landed) {

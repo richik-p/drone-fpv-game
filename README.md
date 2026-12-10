@@ -142,6 +142,9 @@ so use it when you are practising for a real quad.
   one instruction at a time, in the words of the control you are holding:
   start the motors, climb, fly forward, turn, follow the markers, go home,
   land. It never stands in the way of the first operation.
+- **Supplies weigh something.** On a delivery the drone carries what is still
+  to be dropped (120 g each) and gets lighter as it goes. The briefing says
+  how much, and warns when your build is short of thrust for it.
 - **Operations:** ten missions, each with a briefing, a map drawn from the
   game's own data, and an after-action score sheet. Tasks are flying a route,
   marking targets by holding the camera on them, destroying targets by flying
@@ -199,7 +202,8 @@ so use it when you are practising for a real quad.
   are kept per airframe, with ready-made blueprints for those who would
   rather not choose. Some parts do things: prop guards survive a knock that
   breaks a bare frame, a GPS makes the Easy assist stop and stay when you let
-  go and flies a jammed drone back out by itself once, a camera marks targets from further away, a cargo hook delivers from a
+  go and flies a jammed drone back out by itself once, a flow sensor does the
+  holding indoors and keeps its height over roofs and floors, a camera marks targets from further away, a cargo hook delivers from a
   hover, more transmitter power keeps the picture clear further out.
   Operations and free flight fly your build; the flight school and the guided
   first flight always fly the reference drone. Details and sources:
@@ -214,7 +218,7 @@ Progress and settings are kept in the browser's local storage on your device.
 
 Checked here:
 
-- 447 automated tests (`npm test`): rate curves, step response, hover point,
+- 458 automated tests (`npm test`): rate curves, step response, hover point,
   top speed, battery endurance, prop wash, ground effect, wind, crash rules,
   frame-rate independence, stick directions, controller mapping, rates import,
   every scoring metric, gate logic, trick detection, progress, a scripted
@@ -265,6 +269,12 @@ Not checked:
 - **Nobody has played with the workshop by hand.** How fast levels come, which
   part opens when, and whether any build is simply the best are first guesses.
   The interface sounds have not been heard by anyone.
+- **Take-off on the Easy assist is brisker than it was.** A fault that gave
+  the take-off half its thrust is fixed; the tutorial and the other browser
+  runs pass with it, but nobody has felt the difference by hand.
+- **Flights recorded on the Easy assist before 2026-12-10 will not re-fly
+  exactly** from the pad, because of that fix. Their recorded tracks are
+  what happened; only the re-fly check will say "diverged".
 - **The GPS return saves a drone from a jammer, not from a sentry.** In
   Needle it flew itself out and handed back; in Blackout, where a sentry
   watches the jammer, the returning drone was seen and shot down. Whether
@@ -375,6 +385,10 @@ node tools/airframes-test.cjs shots
 
 ```bash
 node tools/rescue-test.cjs shots
+```
+
+```bash
+node tools/supplies-test.cjs shots
 ```
 
 ```bash

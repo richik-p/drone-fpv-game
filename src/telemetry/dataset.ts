@@ -208,6 +208,7 @@ export const COLUMNS: { name: string; unit: string; what: string }[] = [
   { name: 'armed', unit: '0/1', what: 'motors running' },
   { name: 'on_ground', unit: '0/1', what: 'touching the ground' },
   { name: 'crashed', unit: '0/1', what: 'broken; stays 1 until the next episode' },
+  { name: 'load', unit: 'kg', what: 'extra mass carried (supplies on a delivery); 0 otherwise. The aircraft is heavier by this much' },
   { name: 'goal_x', unit: 'm', what: 'what the pilot was flying toward, world X (NaN when the task gives none)' },
   { name: 'goal_y', unit: 'm', what: 'goal, world Y' },
   { name: 'goal_z', unit: 'm', what: 'goal, world Z' },
@@ -282,6 +283,10 @@ export function flightTable(run: Run, def: MissionDef | null, world: { heightAt(
     else if (last && last[1] === Infinity) last[1] = e.tick;
   }
   let droppedAuto = 0;
+  // What the drone carried, from the recording: it changes at a 'load' event and goes back to nothing with each fresh drone.
+  const loads = run.events.filter((e) => e.type === 'load' || e.type === 'spawn').map((e) => ({ tick: e.tick, kg: e.type === 'load' ? e.kg : 0 }));
+  let loadAt = 0;
+  let carried = 0;
 
   const data = new Float32Array(n * cols);
   let rows = 0;
@@ -333,6 +338,8 @@ export function flightTable(run: Run, def: MissionDef | null, world: { heightAt(
     data[o + COL.armed!] = flags & FLAG_ARMED ? 1 : 0;
     data[o + COL.on_ground!] = flags & FLAG_ON_GROUND ? 1 : 0;
     data[o + COL.crashed!] = flags & FLAG_CRASHED ? 1 : 0;
+    while (loadAt < loads.length && loads[loadAt]!.tick <= tick) carried = loads[loadAt++]!.kg;
+    data[o + COL.load!] = carried;
 
     // ----- the goal: what the task was asking the pilot to fly to at this moment
     let gx = NaN;

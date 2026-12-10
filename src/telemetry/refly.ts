@@ -59,6 +59,7 @@ export function refly(run: Run, world: SimWorld, params: QuadParams, each?: (tic
         quad.battery.displayVoltage = quad.battery.voltage;
       } else if (e.type === 'arm') quad.forceArm();
       else if (e.type === 'disarm') quad.disarm();
+      else if (e.type === 'load') quad.load = e.kg;
     }
     quad.step(TICK, sticks, world);
     each?.(t + 1, quad);

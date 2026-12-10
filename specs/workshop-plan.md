@@ -61,6 +61,7 @@ What the functional parts do in flight:
 | --- | --- | --- |
 | Prop guards, skids, thick or thin arms | The closing speed that breaks the airframe on an obstacle, on the ground and through foliage | Weight, drag |
 | GPS | On the Easy assist: letting go of the stick brakes to a stop and holds the spot, wind included; and a drone that loses its picture to a jammer is not lost but flies itself back toward the pad until the picture holds again, once per drone. It keeps low and rises only over what is in its way, so it can still be seen by a sentry and shot: in Blackout, whose jammer a sentry watches, that is what happened in the browser run | 13 g, a little current |
+| Flow sensor and rangefinder | On the Easy assist: position hold within 8 m of the surface below (floor, roof or ground), height hold keeps its distance from roofs and floors as from the ground, and the motors stop when the stick is held down after a landing. Blind high up; does not find its way home | 6 g; takes the slot a GPS would |
 | Action camera (stripped, full size) | Targets can be marked from 25 % or 60 % further away | 38 g or 126 g, drag |
 | Cargo hook | A delivery counts from a hover below 3 m and 1.2 m/s over the circle, instead of a landing. Supplies only | 24 g |
 | Video transmitter | Picture range by the square root of power; digital links hold a clean picture to the edge and then lose it quickly, and are later | Weight, current, delay |
@@ -144,13 +145,18 @@ five-inch gains it climbed away on its own).
   drone gives itself are recorded (so the flight still re-flies exactly),
   the stretch is marked in the recording, and the export leaves those rows
   out (`rows_dropped_autopilot`).
+- **Supplies have weight.** A delivery operation's drone carries what is
+  still to be delivered (120 g a drop unless the operation says otherwise) and
+  gets lighter at each drop. The flight controller is not told; it finds the
+  aircraft heavier. The load is an event in the recording, so a loaded flight
+  re-flies exactly, and a column of the exported table (`load`). The briefing
+  says what is carried and warns when a build is short of thrust for it.
 - **Not built:** the mode in which the game assigns builds to pilots, for the
   varied-aircraft question of section 9.
 
 ### Not built from the plan
 
-Rangefinder; strobe; supplies with mass (a load that comes off in flight would
-change the aircraft mid-recording);
+Strobe;
 briefings that suggest a build; the feats tree (replaced by levels at the
 owner's request); balance from what pilots actually fly (phase 5: needs
 pilots). The catalogue's part figures are still estimates of typical parts.
