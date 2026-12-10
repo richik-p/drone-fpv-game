@@ -252,6 +252,9 @@ Checked here:
 
 Not checked:
 
+- **The new trees have not been timed on real graphics hardware.** They have
+  more foliage than before; in the software renderer the frame rate with a
+  forest in view did not change.
 - **The workshop's part figures are estimates** of typical parts of each
   class (masses, KV, propeller coefficients), fitted so that the stock
   five-inch is the reference drone. They have not been checked against

@@ -175,12 +175,16 @@ function drawNeedleBranch(g: CanvasRenderingContext2D, x0: number, y0: number, w
       const t = (i + 0.5) / count;
       const bx = x0 + w * (0.02 + t * 0.95);
       const by = cy + Math.sin(t * 3.1 + seed) * h * 0.012;
-      const len = h * (0.11 + 0.31 * Math.sin(Math.PI * Math.min(1, 0.18 + t * 0.9)) * (1 - t * 0.35)) * (pass === 0 ? 1.04 : 1);
+      // Twigs of uneven length (the same in both passes), so the outline is ragged.
+      const uneven = 0.78 + 0.34 * Math.abs(Math.sin(i * 12.9898 + seed * 3.7));
+      const len = h * (0.11 + 0.31 * Math.sin(Math.PI * Math.min(1, 0.18 + t * 0.9)) * (1 - t * 0.35)) * uneven * (pass === 0 ? 1.04 : 1);
       for (const side of [-1, 1]) {
         const ang = side * (0.95 - t * 0.28 + (r() - 0.5) * 0.14);
         if (pass === 0) {
+          // Thin enough that neighbouring twigs stand apart toward their tips: the edge of a
+          // branch is then a comb of twigs, not one smooth outline.
           g.strokeStyle = rgb(22, 48, 28, 0.97);
-          g.lineWidth = 24;
+          g.lineWidth = 15;
           g.lineCap = 'round';
           g.beginPath();
           g.moveTo(bx, by);
@@ -454,26 +458,29 @@ function coniferGeometry(detail: boolean): THREE.BufferGeometry {
   }
   b.tube(trunk, detail ? 7 : 4, 0.6, () => 0);
 
-  const levels = detail ? 22 : 8;
+  // Many narrow branches, scattered in height and direction, read as a tree; a few wide
+  // ones in tidy rings read as a stack of plates.
+  const levels = detail ? 28 : 10;
   for (let i = 0; i < levels; i++) {
     const f = i / (levels - 1);
     // Whorls are closer together toward the top.
     const y = base + (0.985 - base) * Math.pow(f, 0.86);
     const len0 = reach(y) + 0.012;
-    const count = detail ? Math.round(8 - 3 * f) : 5;
+    const count = detail ? Math.round(10 - 4 * f) : 6;
     const phase = r() * Math.PI * 2;
-    // Low branches droop, the top ones reach upward.
-    const droop = -0.38 + 0.85 * Math.pow(f, 1.4);
-    const shade = 0.62 + 0.38 * f;
+    // Low branches droop under their own weight, the top ones reach upward.
+    const droop = -0.5 + 0.98 * Math.pow(f, 1.3);
+    const shade = 0.58 + 0.42 * f;
     for (let k = 0; k < count; k++) {
-      const phi = phase + (k / count) * Math.PI * 2 + (r() - 0.5) * 0.5;
+      const phi = phase + (k / count) * Math.PI * 2 + (r() - 0.5) * 0.95;
       const o: V3 = [Math.cos(phi), 0, Math.sin(phi)];
       const t: V3 = [-Math.sin(phi), 0, Math.cos(phi)];
-      const tilt = droop + (r() - 0.5) * 0.22;
+      const tilt = droop + (r() - 0.5) * 0.36;
       const d: V3 = norm([o[0] * Math.cos(tilt), Math.sin(tilt), o[2] * Math.cos(tilt)]);
-      const len = len0 * (0.82 + r() * 0.3);
-      const wid = Math.max(0.026, len * (detail ? 0.78 : 0.95));
-      const s: V3 = [o[0] * trunkR(y) * 0.5, y + (r() - 0.5) * 0.012, o[2] * trunkR(y) * 0.5];
+      // An uneven outline: some branches stop short, a few reach past their neighbours.
+      const len = len0 * (0.68 + r() * 0.46);
+      const wid = Math.max(0.024, len * (detail ? 0.54 : 0.9));
+      const s: V3 = [o[0] * trunkR(y) * 0.5, y + (r() - 0.5) * 0.03, o[2] * trunkR(y) * 0.5];
       const e = add(s, d, len);
       const normal = (p: V3): V3 => {
         const rad = Math.hypot(p[0], p[2]);
@@ -510,48 +517,67 @@ function broadleafGeometry(detail: boolean): THREE.BufferGeometry {
   const lum = (p: V3): number => (0.42 + 0.6 * depth(p)) * (0.84 + 0.24 * Math.max(-1, Math.min(1, (p[1] - centre[1]) / ay)));
   const swayAt = (p: V3): number => 0.35 + 0.65 * depth(p);
 
-  const clusters = detail ? 13 : 6;
-  const cards = detail ? 12 : 4;
-  const size = detail ? 0.072 : 0.14;
+  const clusters = detail ? 22 : 9;
+  const cards = detail ? 13 : 5;
+  const size = detail ? 0.08 : 0.15;
   const centres: V3[] = [];
+  // A crown is not a ball: a few big lobes push the outline out here and pull it in there.
+  const lobeA = r() * 6.28;
+  const lobeB = r() * 6.28;
   for (let i = 0; i < clusters; i++) {
     // Evenly spread directions (Fibonacci sphere), pushed out toward the shell.
-    const z = 1 - (2 * (i + 0.5)) / clusters;
+    // The underside is left thinner: the crown sits on its limbs, it does not wrap under them.
+    const z = 1 - (1.72 * (i + 0.5)) / clusters;
     const rad = Math.sqrt(1 - z * z);
     const a = i * 2.39996 + r() * 0.4;
-    const k = 0.5 + r() * 0.3;
+    const lobe = 1 + 0.16 * Math.sin(a * 2 + lobeA) + 0.1 * Math.sin(a * 3 + z * 2.2 + lobeB);
+    const k = (0.56 + r() * 0.34) * lobe;
     centres.push([Math.cos(a) * rad * ax * k, centre[1] + z * ay * k, Math.sin(a) * rad * ax * k]);
   }
 
   // Trunk, then a limb out to each of the lower clusters.
   b.tube(
     [
-      { p: [0, -0.03, 0], r: 0.031 },
-      { p: [0.002, 0.05, 0], r: 0.023 },
-      { p: [-0.003, 0.27, 0.002], r: 0.019 },
-      { p: [0.004, 0.46, -0.002], r: 0.015 },
-      { p: [0, 0.66, 0], r: 0.007 },
+      { p: [0, -0.03, 0], r: 0.036 },
+      { p: [0.002, 0.05, 0], r: 0.026 },
+      { p: [-0.004, 0.27, 0.003], r: 0.0215 },
+      { p: [0.005, 0.46, -0.003], r: 0.017 },
+      { p: [0, 0.68, 0], r: 0.008 },
     ],
     detail ? 7 : 4,
     0.7,
     (p) => Math.max(0, p[1] - 0.3) * 0.5,
   );
   if (detail) {
-    const lower = centres.slice().sort((p, q) => p[1] - q[1]).slice(0, 7);
+    const lower = centres.slice().sort((p, q) => p[1] - q[1]).slice(0, 9);
     lower.forEach((c, i) => {
-      const y0 = 0.33 + (i / 7) * 0.2;
+      const y0 = 0.33 + (i / 9) * 0.24;
       const mid: V3 = [c[0] * 0.5, y0 + (c[1] - y0) * 0.42, c[2] * 0.5];
       b.tube(
         [
-          { p: [0, y0, 0], r: 0.0105 },
-          { p: mid, r: 0.0075 },
-          { p: c, r: 0.003 },
+          { p: [0, y0, 0], r: 0.012 },
+          { p: mid, r: 0.0085 },
+          { p: c, r: 0.0035 },
         ],
         5,
         0.62,
         (p) => Math.max(0, p[1] - 0.3) * 0.6,
       );
     });
+  }
+
+  // The heart of the crown: a few big, dark sprays near the middle, so that light does not
+  // shine straight through between the outer leaves.
+  const core = detail ? 18 : 5;
+  for (let i = 0; i < core; i++) {
+    const n = norm([r() * 2 - 1, (r() * 2 - 1) * 0.7, r() * 2 - 1]);
+    const ref: V3 = Math.abs(n[1]) > 0.85 ? [1, 0, 0] : [0, 1, 0];
+    const u = norm(cross(ref, n));
+    const v = cross(n, u);
+    const s = (detail ? 0.15 : 0.2) * (0.85 + r() * 0.4);
+    const p: V3 = [n[0] * ax * 0.32 * r(), centre[1] + n[1] * ay * 0.34 * r() + 0.02, n[2] * ax * 0.32 * r()];
+    const region = r() < 0.5 ? REGION.leafA : REGION.leafB;
+    b.card(add(add(p, u, -s), v, -s), add(add(p, u, s), v, -s), add(add(p, u, s), v, s), add(add(p, u, -s), v, s), region, normal, (q) => lum(q) * 0.62, swayAt);
   }
 
   for (const c of centres) {
@@ -570,7 +596,7 @@ function broadleafGeometry(detail: boolean): THREE.BufferGeometry {
       v = [-u[0] * sn + v[0] * cs, -u[1] * sn + v[1] * cs, -u[2] * sn + v[2] * cs];
       u = u2;
       const s = size * (0.8 + r() * 0.45);
-      const spread = detail ? 0.1 : 0.07;
+      const spread = detail ? 0.105 : 0.08;
       const p = add(c, [r() * 2 - 1, (r() * 2 - 1) * 0.8, r() * 2 - 1], spread);
       const region = r() < 0.5 ? REGION.leafA : REGION.leafB;
       b.card(add(add(p, u, -s), v, -s), add(add(p, u, s), v, -s), add(add(p, u, s), v, s), add(add(p, u, -s), v, s), region, normal, lum, swayAt);
