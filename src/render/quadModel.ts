@@ -286,7 +286,7 @@ export function slotAnchor(params: QuadParams, look: QuadLook | undefined, slot:
       return { x: a.x, y: y0 + a.y + a.len * Math.cos(a.lean), z: a.z + a.len * Math.sin(a.lean) };
     }
     case 'avionics':
-      return look.gps ? { x: L.gps.x, y: y0 + L.gps.y, z: L.gps.z } : { x: -L.f.bodyW / 2, y: y0 + L.stackY, z: L.stackZ };
+      return look.gps ? { x: L.gps.x, y: y0 + L.gps.y, z: L.gps.z } : look.flow && !L.whoop ? { x: 0, y: y0 + L.belly - 0.004, z: L.stackZ } : { x: -L.f.bodyW / 2, y: y0 + L.stackY, z: L.stackZ };
     case 'payload':
       return look.payload === 'hook' ? { x: 0, y: y0 + L.pay.y - L.hookLen, z: L.pay.z } : { x: 0, y: y0 + L.pay.y + L.pay.h / 2, z: L.pay.z };
   }
@@ -673,7 +673,18 @@ export class QuadModel {
       this.slot = null;
     }
 
-    // ----- payload
+// ----- flow sensor and rangefinder: a small module under the frame, looking down
+    if (look.flow && !L.whoop) {
+      this.slot = 'avionics';
+      const fy = L.belly - 0.004;
+      this.add(box(0.02, 0.007, 0.026), plastic, 0, fy, L.stackZ);
+      // Its two eyes: the flow camera and the rangefinder's window.
+      this.add(cyl(0.0042, 0.003, 12), lens, -0.004, fy - 0.004, L.stackZ - 0.006);
+      this.add(cyl(0.0032, 0.003, 12), lens, 0.004, fy - 0.004, L.stackZ + 0.006);
+      this.slot = null;
+    }
+
+        // ----- payload
     this.slot = 'payload';
     if (look.payload === 'cam' || look.payload === 'camFull') {
       const p = L.pay;

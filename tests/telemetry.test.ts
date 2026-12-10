@@ -298,6 +298,25 @@ describe('flying a run again from its controls', () => {
     expect(runParams({ ...start({}, CALM, 'no-such') } as never)).toBeUndefined();
   });
 
+  it('reproduces a flight on a rangefinder over a roof, down to the motors stopping by themselves', () => {
+    const world = new World({ flat: 0 });
+    world.addBox({ cx: 0, cy: 3, cz: -30, hx: 12, hy: 3, hz: 12, yaw: 0 });
+    const build = buildQuad('freestyle5', { avionics: 'av-flow' });
+    const s: RunStart = start({ mode: 'angle', altHold: true, angleLimit: EASY_ANGLE_LIMIT, rates: DEFAULT_RATES, posHold: true, posHoldMaxAgl: build.features.posHoldMax, surfaceHold: true, landDisarm: true }, CALM, build.code);
+    const { run, quad } = fly(world, build.params, s, 22, (t) => ({
+      arm: t > 0.3 && t < 0.33,
+      // Up, forward over the roof, let go, then down onto it and hold down.
+      sticks: { throttle: t < 0.5 ? 0.5 : t < 3.2 ? 1 : t < 9.5 ? 0.5 : 0, roll: 0, pitch: t > 3.4 && t < 7 ? 0.7 : 0, yaw: 0 },
+    }));
+    // It ended on the roof (not on the ground beside it), stopped, with the motors off by themselves.
+    expect(quad.pos.y).toBeGreaterThan(5.9);
+    expect(quad.crashed).toBe(false);
+    expect(quad.armed).toBe(false);
+    // The drone stopped its own motors: that is part of the flight, not something done to it, so it is not an event of the recording.
+    expect(run.events.some((e) => e.type === 'disarm')).toBe(false);
+    expectSame(quad, refly(decodeRun(encodeRun(run)), world, build.params));
+  });
+
   it('reproduces a crash, a fresh drone on the pad, and the flight after it', () => {
     const world = new World({ flat: 0 });
     // A wall to fly into.

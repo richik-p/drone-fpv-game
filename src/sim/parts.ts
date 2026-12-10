@@ -24,7 +24,7 @@
 import { AIR_DENSITY, DEFAULT_TOUGHNESS, FREESTYLE_5IN, GRAVITY, MOTOR_EFFICIENCY, TINY_WHOOP, contacts, xLayout, type QuadParams, type Toughness } from './params';
 
 /** Bumped when a part's figures change, so a recording says which catalogue it was built from. */
-export const CATALOGUE_VERSION = 1;
+export const CATALOGUE_VERSION = 2;
 
 export type SlotId = 'arms' | 'motors' | 'props' | 'battery' | 'video' | 'aerial' | 'guard' | 'avionics' | 'payload';
 export const SLOT_ORDER: SlotId[] = ['motors', 'props', 'battery', 'arms', 'guard', 'video', 'aerial', 'avionics', 'payload'];
@@ -60,7 +60,7 @@ export interface Part {
   video?: { kind: 'analog' | 'digital'; /** Transmit power (mW). */ power: number; /** Factor on picture range beyond what power gives. */ reach: number; /** Electrical draw (W). */ watts: number; delayMs: number };
   aerial?: { kind: 'whip' | 'omni' | 'patch'; /** Factor on picture range. */ gain: number; /** Factor behind the pilot's station, for a directional aerial. */ back: number; drag: number };
   guard?: { kind: 'none' | 'guards' | 'bumpers' | 'ducts'; obstacle: number; ground: number; foliage: number; drag: number };
-  avionics?: { posHold: boolean; watts: number };
+  avionics?: { /** Holds position on the Easy assist... */ posHold: boolean; /** ...within this height of the surface below (m); absent: at any height. */ posHoldMax?: number; /** Finds its own way back when the picture is lost. */ rescue: boolean; /** Measures the distance to what is under it. */ surface: boolean; watts: number };
   payload?: { kind: 'none' | 'cam' | 'camFull' | 'hook'; /** Factor on the distance a target can be marked from. */ tagRange: number; hook: boolean; drag: number };
 }
 
@@ -157,8 +157,9 @@ const PART_LIST: Part[] = [
   { id: 'aerial-patch', slot: 'aerial', name: 'Ground patch', note: 'A directional aerial at your station: far more range in front of the pad, less behind it.', mass: 0, aerial: { kind: 'patch', gain: 1.75, back: 0.5, drag: 0 } },
 
   // ----- avionics
-  { id: 'av-baro', slot: 'avionics', name: 'Barometer', note: 'Height hold: what the Easy assist flies on.', mass: 0, avionics: { posHold: false, watts: 0 } },
-  { id: 'av-gps', slot: 'avionics', name: 'GPS', note: 'On the Easy assist: let go of the stick and the drone stops and stays, and one that loses its picture to a jammer flies itself back out, once.', mass: 13, avionics: { posHold: true, watts: 0.6 } },
+  { id: 'av-baro', slot: 'avionics', name: 'Barometer', note: 'Height hold: what the Easy assist flies on.', mass: 0, avionics: { posHold: false, rescue: false, surface: false, watts: 0 } },
+  { id: 'av-gps', slot: 'avionics', name: 'GPS', note: 'On the Easy assist: let go of the stick and the drone stops and stays, and one that loses its picture to a jammer flies itself back out, once.', mass: 13, avionics: { posHold: true, rescue: true, surface: false, watts: 0.6 } },
+  { id: 'av-flow', slot: 'avionics', name: 'Flow sensor and rangefinder', note: 'Sees the surface under it. On the Easy assist it holds position within 8 m of a floor, a roof or the ground, keeps its height over them, and stops its motors when held down after a landing. Blind high up.', mass: 6, avionics: { posHold: true, posHoldMax: 8, rescue: false, surface: true, watts: 0.4 } },
 
   // ----- payload
   { id: 'pay-none', slot: 'payload', name: 'Empty', note: 'Nothing on the mount.', mass: 0, payload: { kind: 'none', tagRange: 1, hook: false, drag: 0 } },
@@ -255,7 +256,7 @@ export const AIRFRAMES: Record<AirframeId, Airframe> = {
       guard: [['guard-none', 1], ['guard-skids', 2], ['guard-props', 4]],
       video: [['vtx-a400', 1], ['vtx-a800', 7], ['vtx-dll', 9], ['vtx-a1600', 11], ['vtx-dhd', 12]],
       aerial: [['aerial-whip', 1], ['aerial-omni', 5], ['aerial-patch', 11]],
-      avionics: [['av-baro', 1], ['av-gps', 3]],
+      avionics: [['av-baro', 1], ['av-gps', 3], ['av-flow', 7]],
       payload: [['pay-none', 1], ['pay-cam', 6], ['pay-hook', 9], ['pay-camfull', 12]],
     },
   },
@@ -325,7 +326,7 @@ export const AIRFRAMES: Record<AirframeId, Airframe> = {
       guard: FIXED_GUARD,
       video: [['vtx-a400', 1], ['vtx-dll', 4], ['vtx-a800', 6], ['vtx-dhd', 9]],
       aerial: [['aerial-whip', 1], ['aerial-omni', 3], ['aerial-patch', 10]],
-      avionics: [['av-baro', 1], ['av-gps', 2]],
+      avionics: [['av-baro', 1], ['av-gps', 2], ['av-flow', 3]],
       payload: [['pay-none', 1], ['pay-cam', 2], ['pay-camfull', 5], ['pay-hook', 8]],
     },
   },
@@ -468,6 +469,8 @@ export interface QuadLook {
   video: 'analog' | 'digital';
   aerial: 'whip' | 'omni' | 'patch';
   gps: boolean;
+  /** A flow sensor and rangefinder under the body. */
+  flow?: boolean;
   payload: 'none' | 'cam' | 'camFull' | 'hook';
   accent: number;
 }
@@ -489,6 +492,12 @@ export interface LinkSpec {
 export interface BuildFeatures {
   /** Easy assist holds position when the stick is let go. */
   posHold: boolean;
+  /** ...up to this height above the surface below (m). A large number for a GPS, which has no such limit. */
+  posHoldMax: number;
+  /** Jammed, it flies itself back out, once per drone. */
+  rescue: boolean;
+  /** Height hold measures to roofs and floors, and the motors stop when held down after a landing. */
+  surface: boolean;
   /** Factor on the distance a target can be marked from. */
   tagRange: number;
   /** Supplies can be set down from a low hover. */
@@ -767,9 +776,12 @@ export function fullThrottleSag(p: QuadParams): number {
 /** What a part does that no figure on the spec sheet shows. */
 export function partPerks(part: Part): { text: string; good: boolean }[] {
   const out: { text: string; good: boolean }[] = [];
-  if (part.avionics?.posHold) {
-    out.push({ text: 'Position hold on the Easy assist', good: true });
-    out.push({ text: 'Flies itself out of a jammer, once per drone (sentries can still see it)', good: true });
+  const av = part.avionics;
+  if (av?.posHold) out.push({ text: av.posHoldMax ? `Position hold on the Easy assist, within ${av.posHoldMax} m of a surface` : 'Position hold on the Easy assist', good: true });
+  if (av?.rescue) out.push({ text: 'Flies itself out of a jammer, once per drone (sentries can still see it)', good: true });
+  if (av?.surface) {
+    out.push({ text: 'Height hold follows roofs and floors', good: true });
+    out.push({ text: 'Hold down after landing to stop the motors', good: true });
   }
   if (part.payload && part.payload.tagRange > 1) out.push({ text: `Mark targets from ${Math.round((part.payload.tagRange - 1) * 100)} % further`, good: true });
   if (part.payload?.hook) out.push({ text: 'Deliver from a low hover', good: true });
@@ -903,7 +915,8 @@ export function buildQuad(airframe: AirframeId, loadout?: Partial<Record<SlotId,
     packHeight: af.packHeight,
     video: video.kind,
     aerial: aerial.kind,
-    gps: avionics.posHold,
+    gps: avionics.rescue,
+    flow: avionics.surface,
     payload: payload.kind,
     accent: finishOf(finish).accent,
   };
@@ -921,7 +934,7 @@ export function buildQuad(airframe: AirframeId, loadout?: Partial<Record<SlotId,
     code: buildCode(airframe, parts),
     params,
     link,
-    features: { posHold: avionics.posHold, tagRange: payload.tagRange, hook: payload.hook },
+    features: { posHold: avionics.posHold, posHoldMax: avionics.posHoldMax ?? 1e9, rescue: avionics.rescue, surface: avionics.surface, tagRange: payload.tagRange, hook: payload.hook },
     look,
     problems,
     flyable: !problems.some((p) => p.level === 'error'),

@@ -1150,8 +1150,12 @@ class Game {
       // Manual throttle: flatten the curve around the hover point, as pilots do with Betaflight's throttle expo.
       throttleMid: hoverThrottle(params),
       throttleExpo: easy ? 0 : this.settings.throttleExpo / 100,
-      // A GPS on the build: the Easy assist also holds position.
+      // A GPS or a flow sensor on the build: the Easy assist also holds position (a flow sensor only near a surface).
       posHold: easy && build !== null && build.features.posHold,
+      posHoldMaxAgl: build ? build.features.posHoldMax : 1e9,
+      // A rangefinder: height hold follows roofs and floors, and the motors stop when held down after a landing.
+      surfaceHold: easy && build !== null && build.features.surface,
+      landDisarm: easy && build !== null && build.features.surface,
     };
     // A flight that is being replaced (restart, another task) is sent as it stands.
     this.sendRun(this.leaving());
@@ -1244,7 +1248,7 @@ class Game {
     const jam = build ? build.link.jamScale : 1;
     const flown = jam === 1 ? def : { ...def, jammers: def.jammers.map((j) => ({ ...j, radius: j.radius * jam })) };
     // A GPS can fly the drone back out of a jammer, on the assist that can be flown by its own sticks.
-    const rescue = build !== null && build.features.posHold && assist === 'easy';
+    const rescue = build !== null && build.features.rescue && assist === 'easy';
     const mission = new MissionSession(flown, this.world, { cameraTilt: this.settings.cameraTilt, assist, tagRange: build?.features.tagRange, hook: build?.features.hook, rescue });
     this.mission = mission;
     this.view.setLayout(mission.layout, true);

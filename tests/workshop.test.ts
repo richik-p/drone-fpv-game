@@ -470,4 +470,92 @@ describe('what parts do in flight', () => {
       expect(Math.hypot(q.pos.x - m.launch.x, q.pos.z - m.launch.z)).toBeLessThan(far);
     }
   });
+
+  // ------------------------------------------------------------------ flow sensor and rangefinder
+
+  /** An Easy-assist quad on a build, hovering at a spot. */
+  function easyQuad(avionics: string, x: number, y: number, z: number): Quad {
+    const b = buildQuad('freestyle5', { avionics });
+    const q = new Quad(b.params, { mode: 'angle', altHold: true, angleLimit: 30, posHold: b.features.posHold, posHoldMaxAgl: b.features.posHoldMax, surfaceHold: b.features.surface, landDisarm: b.features.surface });
+    q.effects.wind = false;
+    q.reset(x, y, z);
+    q.forceArm();
+    return q;
+  }
+  const HOLD = { roll: 0, pitch: 0, yaw: 0, throttle: 0.5 };
+
+  it('a rangefinder keeps its distance from a roof as height hold does from the ground', () => {
+    const roofed = (): World => {
+      const w = new World({ flat: 0 });
+      // A flat roof 6 m up, 30 m square.
+      w.addBox({ cx: 0, cy: 3, cz: 0, hx: 15, hy: 3, hz: 15, yaw: 0 });
+      return w;
+    };
+    // Half a metre over the roof: too close for height hold, if it knows the roof is there.
+    const withIt = easyQuad('av-flow', 0, 6.5, 0);
+    const without = easyQuad('av-baro', 0, 6.5, 0);
+    const w1 = roofed();
+    const w2 = roofed();
+    for (let i = 0; i < 4000; i++) {
+      withIt.step(0.001, HOLD, w1);
+      without.step(0.001, HOLD, w2);
+    }
+    expect(withIt.pos.y).toBeGreaterThan(6 + 1.0);
+    expect(withIt.pos.y).toBeLessThan(6 + 1.8);
+    // The barometer measures to the ground, six and a half metres down: nothing to correct.
+    expect(Math.abs(without.pos.y - 6.5)).toBeLessThan(0.3);
+    expect(withIt.crashed || without.crashed).toBe(false);
+  });
+
+  it('a flow sensor holds position near a surface and not high above it', () => {
+    const coast = (avionics: string, height: number): number => {
+      const w = new World({ flat: 0 });
+      const q = easyQuad(avionics, 0, height, 0);
+      for (let i = 0; i < 3000; i++) q.step(0.001, { roll: 0, pitch: 0.8, yaw: 0, throttle: 0.5 }, w);
+      const at = q.pos.clone();
+      for (let i = 0; i < 5000; i++) q.step(0.001, HOLD, w);
+      return Math.hypot(q.pos.x - at.x, q.pos.z - at.z);
+    };
+    const low = coast('av-flow', 5);
+    const high = coast('av-flow', 25);
+    const none = coast('av-baro', 5);
+    expect(low).toBeLessThan(none * 0.6);
+    // High up it sees nothing going by: the same as having no sensor.
+    expect(high).toBeGreaterThan(none * 0.9);
+    // A GPS has no such ceiling.
+    expect(coast('av-gps', 25)).toBeLessThan(none * 0.6);
+  });
+
+  it('held down after a landing, the motors stop by themselves; without the sensor they idle', () => {
+    const land = (avionics: string): Quad => {
+      const w = new World({ flat: 0 });
+      const q = easyQuad(avionics, 0, 3, 0);
+      for (let i = 0; i < 8000; i++) q.step(0.001, { roll: 0, pitch: 0, yaw: 0, throttle: 0 }, w);
+      return q;
+    };
+    const a = land('av-flow');
+    expect(a.onGround).toBe(true);
+    expect(a.armed).toBe(false);
+    expect(a.crashed).toBe(false);
+    expect(Math.max(...a.motorOmega)).toBeLessThan(5);
+    const b = land('av-baro');
+    expect(b.fc.landed).toBe(true);
+    expect(b.armed).toBe(true);
+    // Not while it is still coming down: only once it is down.
+    const w = new World({ flat: 0 });
+    const q = easyQuad('av-flow', 0, 30, 0);
+    for (let i = 0; i < 3000; i++) q.step(0.001, { roll: 0, pitch: 0, yaw: 0, throttle: 0 }, w);
+    expect(q.agl).toBeGreaterThan(5);
+    expect(q.armed).toBe(true);
+  });
+
+  it('each avionics part does its own things and not the others', () => {
+    const f = (avionics: string) => buildQuad('freestyle5', { avionics }).features;
+    expect(f('av-baro')).toMatchObject({ posHold: false, rescue: false, surface: false });
+    expect(f('av-gps')).toMatchObject({ posHold: true, rescue: true, surface: false });
+    expect(f('av-gps').posHoldMax).toBeGreaterThan(1e6);
+    expect(f('av-flow')).toMatchObject({ posHold: true, posHoldMax: 8, rescue: false, surface: true });
+    // The limit is a plain number, so it survives being stored with a recording.
+    expect(JSON.parse(JSON.stringify(f('av-gps'))).posHoldMax).toBe(f('av-gps').posHoldMax);
+  });
 });

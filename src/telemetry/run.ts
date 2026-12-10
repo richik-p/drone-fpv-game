@@ -102,7 +102,7 @@ export interface BuildRecord {
   params: QuadParams;
   /** The video link's rule: how far the picture stayed clear, and how late it was. What the pilot saw, not what the aircraft did. */
   link: { range: number; rangeBehind: number; delayMs: number; digital: boolean; jamScale: number };
-  features: { posHold: boolean; tagRange: number; hook: boolean };
+  features: { posHold: boolean; tagRange: number; hook: boolean; posHoldMax?: number; rescue?: boolean; surface?: boolean };
 }
 
 export type RunEvent =

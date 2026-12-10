@@ -70,6 +70,21 @@ export interface ControllerConfig {
    * firmware's implementation.
    */
   posHold: boolean;
+  /**
+   * Position hold only works this close to the surface below (m). A GPS has
+   * no such limit; a flow sensor reads the ground going by and loses it with
+   * height. (A large number, not Infinity: the setting is stored as JSON.)
+   */
+  posHoldMaxAgl: number;
+  /**
+   * The aircraft can measure the distance to whatever is under it (a
+   * rangefinder): height hold then keeps its distance from roofs and floors
+   * as it does from the ground, at any stick position, not only when coming
+   * down to land.
+   */
+  surfaceHold: boolean;
+  /** After a landing, holding the climb stick down stops the motors. */
+  landDisarm: boolean;
 }
 
 /** What height hold needs to know about the aircraft, in world terms. */
@@ -104,6 +119,9 @@ export const DEFAULT_CONTROLLER_CONFIG: ControllerConfig = {
   climbRate: 4,
   sinkRate: 3,
   posHold: false,
+  posHoldMaxAgl: 1e9,
+  surfaceHold: false,
+  landDisarm: false,
 };
 
 /** Half-width of the "hold" band around the middle of the throttle stick in height hold. */
@@ -417,7 +435,7 @@ export class FlightController {
         const brake = (v: number): number => Math.max(-LANDING_BRAKE_MAX, Math.min(LANDING_BRAKE_MAX, -v * LANDING_BRAKE_GAIN)) * k;
         pitchWanted = pitchWanted * (1 - 0.8 * k) + brake(vert.vForward);
         rollWanted = rollWanted * (1 - 0.8 * k) + brake(vert.vRight);
-      } else if (cfg.posHold && cfg.altHold && vert && !this.landed && !vert.onGround && Math.abs(sticks.roll) < POS_HOLD_STICK && Math.abs(sticks.pitch) < POS_HOLD_STICK) {
+      } else if (cfg.posHold && cfg.altHold && vert && !this.landed && !vert.onGround && vert.agl < cfg.posHoldMaxAgl && Math.abs(sticks.roll) < POS_HOLD_STICK && Math.abs(sticks.pitch) < POS_HOLD_STICK) {
         // Stick let go: brake, and once nearly stopped hold the spot against wind and drift.
         if (Math.hypot(vert.vForward, vert.vRight) < POS_HOLD_SLOW) {
           this.driftF += vert.vForward * dt;

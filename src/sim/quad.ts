@@ -183,6 +183,12 @@ export class Quad {
   private lastKnock = -1;
   /** The underside has touched the water and not yet come clear of it. */
   private wet = false;
+  /** Rangefinder: ticks to the next reading, the distance last read (m) and the height it was read at. */
+  private rangeTick = 0;
+  private rangeBelow = Infinity;
+  private rangeY = 0;
+  /** Seconds the climb stick has been held down since landing. */
+  private downHeld = 0;
 
   constructor(params: QuadParams, controller: Partial<ControllerConfig> = {}) {
     this.params = params;
@@ -217,6 +223,10 @@ export class Quad {
     this.submerged = 0;
     this.supported = false;
     this.wet = false;
+    this.rangeTick = 0;
+    this.rangeBelow = Infinity;
+    this.rangeY = 0;
+    this.downHeld = 0;
     this.lastBrush = -1;
     this.lastKnock = -1;
     this.knock[0] = this.knock[1] = this.knock[2] = 0;
@@ -291,8 +301,28 @@ export class Quad {
         const ahead = world.heightAt(this.pos.x + this.vel.x * t, this.pos.z + this.vel.z * t);
         if (ahead > VERT.floor) VERT.floor = ahead;
       }
-      // Coming down: is there a roof or a floor under the quad, nearer than the ground? The landing help needs to know.
-      if (sticks.throttle < 0.4 && this.agl > 0.5) {
+      if (this.fc.config.surfaceHold) {
+        // A rangefinder: the nearest hard thing straight below, looked for fifty times a second.
+        if (this.rangeTick-- <= 0) {
+          this.rangeTick = RANGE_EVERY - 1;
+          this.rangeBelow = Infinity;
+          const reach = Math.min(RANGE_REACH, this.agl);
+          for (let d = RANGE_STEP; d < reach; d += RANGE_STEP) {
+            if (world.collide(this.pos.x, this.pos.y - d, this.pos.z, RANGE_STEP / 2, contact, true)) {
+              this.rangeBelow = d;
+              break;
+            }
+          }
+          this.rangeY = this.pos.y;
+        }
+        if (this.rangeBelow < Infinity) {
+          // The top of what was found, as a floor to stay above, and the distance to it now.
+          const top = this.rangeY - this.rangeBelow + RANGE_STEP / 2;
+          if (top > VERT.floor) VERT.floor = top;
+          VERT.agl = Math.max(0, this.pos.y - top);
+        }
+      } else if (sticks.throttle < 0.4 && this.agl > 0.5) {
+        // Coming down: is there a roof or a floor under the quad, nearer than the ground? The landing help needs to know.
         for (const d of PROBE_BELOW) {
           if (d >= this.agl) break;
           if (world.collide(this.pos.x, this.pos.y - d, this.pos.z, 0.12, contact, true)) {
@@ -314,6 +344,11 @@ export class Quad {
       }
     }
     const cmds = this.fc.update(dt, sticks, GYRO, this.attitude, this.armed, VERT);
+    // Down and held down: the motors stop by themselves.
+    if (this.fc.config.landDisarm && this.armed && this.fc.landed && sticks.throttle < LAND_DISARM_STICK) {
+      this.downHeld += dt;
+      if (this.downHeld >= LAND_DISARM_TIME) this.armed = false;
+    } else this.downHeld = 0;
 
     // ----- air-relative velocity in the body frame
     if (this.effects.wind) world.wind(this.pos.x, this.pos.y, this.pos.z, this.time, windV);
@@ -721,6 +756,13 @@ const GYRO: [number, number, number] = [0, 0, 0];
 const VERT: VerticalState = { y: 0, vy: 0, upY: 1, onGround: false, floor: 0, agl: 0, vForward: 0, vRight: 0 };
 /** How far ahead height hold looks for rising ground (s of flight). */
 const LOOK_AHEAD = [0.5, 1, 1.5];
+/** Rangefinder: how far down it sees (m), the spacing of its test points (m) and how many ticks between readings. */
+const RANGE_REACH = 12;
+const RANGE_STEP = 0.3;
+const RANGE_EVERY = 20;
+/** Motors stop after a landing when the climb stick is held below this for this long (s). */
+export const LAND_DISARM_STICK = 0.15;
+export const LAND_DISARM_TIME = 1;
 /** Depths below the quad at which a descent in height hold looks for something to land on (m). */
 const PROBE_BELOW = [0.3, 0.55, 0.8, 1.1, 1.5, 2, 2.6, 3.2];
 const up = new Vector3();
