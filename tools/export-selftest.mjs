@@ -156,6 +156,51 @@ print(" ".join(out))
     else check(false, `numpy could not read the tables: ${text.trim().split('\n').pop()}`);
   }
 
+  // ----- the full-rate tables: every quantity of the flight model, made by flying each recording again
+  console.log('\nRunning the export with --full ...');
+  const outFull = join(out, 'with-full');
+  const codeFull = await main(['--url', base, '--out', outFull, '--full']);
+  check(codeFull === 0, `the export with --full finished (exit ${codeFull})`);
+  const indexFull = readFileSync(join(outFull, 'index.csv'), 'utf8').trim().split('\n');
+  const headFull = indexFull[0].split(',');
+  const linesFull = indexFull.slice(1).map((l) => Object.fromEntries(l.split(',').map((v, i) => [headFull[i], v])));
+  const withFull = linesFull.filter((l) => l.file_full);
+  check(withFull.length === 4 && readdirSync(join(outFull, 'flights_full')).length === 4, `the four flights that have a table also have a full-rate one (${withFull.length})`);
+  check(linesFull.filter((l) => !l.file).every((l) => !l.file_full), 'a flight with no table has no full-rate table either (the strike operation among them)');
+  const colsFull = JSON.parse(readFileSync(join(outFull, 'columns_full.json'), 'utf8')).map((c) => c.name);
+  check(['w1', 'thrust1', 'fy', 'roll', 'pitch', 'heading', 'amps'].every((c) => colsFull.includes(c)), `columns_full.json lists rotor speeds, thrust, specific force, angles and current among its ${colsFull.length} columns`);
+  check(/recomputed, not measured/.test(readFileSync(join(outFull, 'README.md'), 'utf8')) && /It is simulator data/.test(readFileSync(join(outFull, 'README.md'), 'utf8')), 'the data sheet says what the full tables are, and what the data is not');
+  try {
+    const py = `
+import sys, json, numpy as np
+cols = [c["name"] for c in json.load(open(sys.argv[1] + "/columns_full.json"))]
+i = cols.index
+out = []
+for f in sys.argv[2:]:
+    a = np.load(sys.argv[1] + "/" + f)
+    assert a.dtype == np.float32 and a.ndim == 2 and a.shape[1] == len(cols), (a.dtype, a.shape)
+    dt = np.diff(a[:, i("t")])
+    assert (dt > 0).all()
+    q = a[:, i("qx"):i("qw") + 1]
+    assert abs(np.linalg.norm(q, axis=1) - 1).max() < 1e-4
+    thrust = a[:, i("thrust1"):i("thrust4") + 1].sum(axis=1)
+    assert (thrust >= 0).all() and np.isfinite(a[:, i("w1"):i("w4") + 1]).all()
+    air = (a[:, i("armed")] == 1) & (a[:, i("on_ground")] == 0) & (a[:, i("agl")] > 1.5) & np.isfinite(a[:, i("fy")])
+    if air.sum() > 50:
+        # In the air an accelerometer reads thrust over mass along the thrust axis, but for a little drag.
+        err = np.abs(a[air, i("fy")] - thrust[air] / a[air, i("mass")])
+        assert np.median(err) < 0.5, np.median(err)
+    out.append("%dx%d" % a.shape)
+print(" ".join(out))
+`;
+    const seen = execFileSync('python3', ['-c', py, outFull, ...withFull.map((l) => l.file_full)], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
+    check(true, `numpy loads the full-rate tables: ${seen}; in the air the accelerometer column agrees with thrust over mass`);
+  } catch (e) {
+    const text = String(e.stderr || e.message);
+    if (/No module named|ENOENT|not found/.test(text)) console.log('      (python3 with numpy is not on this machine: that check was skipped)');
+    else check(false, `numpy could not read the full-rate tables: ${text.trim().split('\n').pop()}`);
+  }
+
   // Nothing to export is said in the right words for each reason.
   const say = async (argv) => {
     const lines = [];

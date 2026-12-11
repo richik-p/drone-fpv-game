@@ -5,6 +5,10 @@
 //   npm run export -- --pilot p001       one pilot
 //   npm run export -- --task first-light --since 2026-12-01
 //   npm run export -- --no-refly         skip the check that flies each flight again (faster)
+//   npm run export -- --full             also write full-rate tables (250 rows a second) with rotor speeds,
+//                                        thrust per rotor, accelerations, angles and current, made by flying
+//                                        each recording again
+//   npm run export -- --full --full-rate 1000   the same at every tick of the physics (1000, 500, 250, 200, 125, 100 or 50)
 //
 // It needs the project's SECRET key, which can read everything and must never be
 // committed or put in the game. Give it in one of two ways:
@@ -22,7 +26,7 @@ import { createServer } from 'vite';
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 
 function parseArgs(argv) {
-  const out = { out: 'dataset', refly: true, includeTest: false };
+  const out = { out: 'dataset', refly: true, includeTest: false, full: 0 };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     const next = () => {
@@ -38,6 +42,8 @@ function parseArgs(argv) {
     else if (a === '--limit') out.limit = Number(next());
     else if (a === '--url') out.url = next().replace(/\/+$/, '');
     else if (a === '--no-refly') out.refly = false;
+    else if (a === '--full') out.full = out.full || 250;
+    else if (a === '--full-rate') out.full = Number(next());
     else if (a === '--include-test') out.includeTest = true;
     else if (a === '--help' || a === '-h') out.help = true;
     else throw new Error(`unknown option ${a}`);
@@ -151,16 +157,25 @@ export async function main(argv) {
     const arena = new ds.Arena();
     const attempt = ds.attempts(rows);
     mkdirSync(join(out, 'flights'), { recursive: true });
+    if (args.full) {
+      if (!ds.FULL_RATES.includes(args.full)) throw new Error(`--full-rate must be one of ${ds.FULL_RATES.join(', ')}`);
+      mkdirSync(join(out, 'flights_full'), { recursive: true });
+    }
 
     const index = [];
     let bytes = 0;
+    let bytesFull = 0;
     const started = Date.now();
     for (let i = 0; i < rows.length; i++) {
       const row = rows[i];
-      const flight = await ds.exportFlight(row, attempt.get(row.id) ?? 1, src, fetch, arena, build, args.refly);
+      const flight = await ds.exportFlight(row, attempt.get(row.id) ?? 1, src, fetch, arena, build, args.refly, args.full);
       if (flight.file) {
         writeFileSync(join(out, flight.index.file), flight.file);
         bytes += flight.file.byteLength;
+      }
+      if (flight.fileFull) {
+        writeFileSync(join(out, flight.index.file_full), flight.fileFull);
+        bytesFull += flight.fileFull.byteLength;
       }
       index.push(flight.index);
       if ((i + 1) % 10 === 0 || i + 1 === rows.length) process.stdout.write(`\r  ${i + 1} / ${rows.length} flights`);
@@ -169,13 +184,19 @@ export async function main(argv) {
 
     writeFileSync(join(out, 'index.csv'), ds.indexCsv(index));
     writeFileSync(join(out, 'columns.json'), `${JSON.stringify(ds.COLUMNS, null, 2)}\n`);
-    writeFileSync(join(out, 'README.md'), ds.dataSheet(index, build, new Date().toISOString().slice(0, 10), filter));
+    if (args.full) writeFileSync(join(out, 'columns_full.json'), `${JSON.stringify(ds.FULL_COLUMNS, null, 2)}\n`);
+    writeFileSync(join(out, 'README.md'), ds.dataSheet(index, build, new Date().toISOString().slice(0, 10), filter, args.full));
 
     const kept = index.filter((r) => r.file);
     const count = (list, f) => list.filter(f).length;
     console.log(`\nWrote ${out}`);
     const size = bytes < 1e6 ? `${Math.round(bytes / 1e3)} kB` : `${(bytes / 1e6).toFixed(1)} MB`;
     console.log(`  ${kept.length} flights with a table (${size}), ${index.length - kept.length} listed without one`);
+    if (args.full) {
+      const withFull = index.filter((r) => r.file_full);
+      const sizeFull = bytesFull < 1e6 ? `${Math.round(bytesFull / 1e3)} kB` : `${(bytesFull / 1e6).toFixed(1)} MB`;
+      console.log(`  ${withFull.length} of them also have a full-rate table at ${args.full} rows a second (${sizeFull}); the others did not fly again closely enough to be recomputed`);
+    }
     console.log(`  ${new Set(kept.map((r) => r.pilot)).size} pilots; ${count(kept, (r) => r.completed)} completed, ${count(kept, (r) => !r.completed)} not`);
     if (args.refly) console.log(`  re-fly check: ${count(kept, (r) => r.refly === 'exact')} exact, ${count(kept, (r) => r.refly === 'close')} close, ${count(kept, (r) => r.refly === 'diverged')} diverged, ${count(kept, (r) => r.refly === 'skipped')} not flown`);
     const reasons = new Map();

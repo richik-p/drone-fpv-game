@@ -15,6 +15,7 @@
  * nothing is written to disk here.
  */
 
+import { Quaternion, Vector3 } from 'three';
 import { GRAVITY } from '../sim/params';
 import { missionColliders } from '../game/mission';
 import { buildMissions } from '../game/missions';
@@ -399,6 +400,215 @@ export function flightTable(run: Run, def: MissionDef | null, world: { heightAt(
   return { rows, columns: cols, data: data.subarray(0, rows * cols), droppedStrike: dropped, droppedAuto };
 }
 
+// ------------------------------------------------------------------ the full-rate table, by flying the recording again
+
+/**
+ * A recording stores the pilot's controls and, fifty times a second, where the
+ * aircraft was. It does not store rotor speeds, thrust or accelerations: it
+ * does not need to, because the simulation is deterministic and the recording
+ * holds everything that goes into it. Flying it again gives every quantity of
+ * the flight model at every tick, the same as it was the first time.
+ *
+ * So this table is not measured, it is recomputed, and it is exactly what the
+ * simulation did. It says nothing about a real aircraft.
+ */
+export const FULL_COLUMNS: { name: string; unit: string; what: string }[] = [
+  { name: 't', unit: 's', what: 'time since the start of the flight' },
+  { name: 'episode', unit: '', what: 'counts up each time a fresh drone is put on the pad' },
+  { name: 'stage', unit: '', what: 'index of the stage of the operation being flown (0 in lessons and free flight)' },
+  { name: 'px', unit: 'm', what: 'position, world X (east)' },
+  { name: 'py', unit: 'm', what: 'position, world Y (up)' },
+  { name: 'pz', unit: 'm', what: 'position, world Z (south)' },
+  { name: 'qx', unit: '', what: 'attitude quaternion x (body to world; body axes +X right, +Y up, -Z forward)' },
+  { name: 'qy', unit: '', what: 'attitude quaternion y' },
+  { name: 'qz', unit: '', what: 'attitude quaternion z' },
+  { name: 'qw', unit: '', what: 'attitude quaternion w' },
+  { name: 'roll', unit: 'deg', what: 'roll angle, right side down positive' },
+  { name: 'pitch', unit: 'deg', what: 'pitch angle, nose down positive' },
+  { name: 'heading', unit: 'deg', what: 'heading, 0 faces -Z (north), counter-clockwise seen from above positive' },
+  { name: 'vx', unit: 'm/s', what: 'velocity, world X' },
+  { name: 'vy', unit: 'm/s', what: 'velocity, world Y (climb)' },
+  { name: 'vz', unit: 'm/s', what: 'velocity, world Z' },
+  { name: 'roll_rate', unit: 'deg/s', what: 'body roll rate, right positive (what a gyro reads, with no noise)' },
+  { name: 'pitch_rate', unit: 'deg/s', what: 'body pitch rate, nose down positive' },
+  { name: 'yaw_rate', unit: 'deg/s', what: 'body yaw rate, clockwise seen from above positive' },
+  { name: 'fx', unit: 'm/s^2', what: 'specific force along body +X (right): what an accelerometer reads, with no noise, averaged over the row' },
+  { name: 'fy', unit: 'm/s^2', what: 'specific force along body +Y (up, the thrust axis); about 9.81 in a hover' },
+  { name: 'fz', unit: 'm/s^2', what: 'specific force along body +Z (back)' },
+  { name: 'w1', unit: 'rad/s', what: 'rotor 1 speed (rear right)' },
+  { name: 'w2', unit: 'rad/s', what: 'rotor 2 speed (front right)' },
+  { name: 'w3', unit: 'rad/s', what: 'rotor 3 speed (rear left)' },
+  { name: 'w4', unit: 'rad/s', what: 'rotor 4 speed (front left)' },
+  { name: 'thrust1', unit: 'N', what: 'thrust of rotor 1' },
+  { name: 'thrust2', unit: 'N', what: 'thrust of rotor 2' },
+  { name: 'thrust3', unit: 'N', what: 'thrust of rotor 3' },
+  { name: 'thrust4', unit: 'N', what: 'thrust of rotor 4' },
+  { name: 'm1', unit: '0..1', what: 'motor 1 command from the flight controller' },
+  { name: 'm2', unit: '0..1', what: 'motor 2 command' },
+  { name: 'm3', unit: '0..1', what: 'motor 3 command' },
+  { name: 'm4', unit: '0..1', what: 'motor 4 command' },
+  { name: 'volts', unit: 'V', what: 'battery voltage under load' },
+  { name: 'amps', unit: 'A', what: 'battery current' },
+  { name: 'used_mah', unit: 'mAh', what: 'charge used' },
+  { name: 'airspeed', unit: 'm/s', what: 'speed relative to the air (the wind is in the recording)' },
+  { name: 'agl', unit: 'm', what: 'height above the ground or the water below' },
+  { name: 'mass', unit: 'kg', what: 'mass of the aircraft with what it carries' },
+  { name: 'armed', unit: '0/1', what: 'motors running' },
+  { name: 'on_ground', unit: '0/1', what: 'touching the ground' },
+  { name: 'crashed', unit: '0/1', what: 'broken; stays 1 until the next episode' },
+  { name: 'goal_x', unit: 'm', what: 'what the pilot was flying toward, world X (NaN when the task gives none)' },
+  { name: 'goal_y', unit: 'm', what: 'goal, world Y' },
+  { name: 'goal_z', unit: 'm', what: 'goal, world Z' },
+  { name: 'a_roll', unit: '-1..1', what: 'ACTION: roll stick, right positive' },
+  { name: 'a_pitch', unit: '-1..1', what: 'ACTION: pitch stick, forward (nose down) positive' },
+  { name: 'a_yaw', unit: '-1..1', what: 'ACTION: yaw stick, clockwise positive' },
+  { name: 'a_throttle', unit: '0..1', what: 'ACTION: throttle stick (a climb control in the Easy assist)' },
+];
+
+const FCOL = Object.fromEntries(FULL_COLUMNS.map((c, i) => [c.name, i])) as Record<string, number>;
+
+/** Rows a second the full table can be written at: whole numbers of physics ticks. */
+export const FULL_RATES = [1000, 500, 250, 200, 125, 100, 50];
+
+export interface FullTable extends FlightTable {
+  /** How far the flight flown again strayed from the stored track, at worst (m). Under REFLY_EXACT it is the same flight. */
+  reflyError: number;
+}
+
+/**
+ * The full-rate table of a flight, made by flying its recording again.
+ * Returns null when nothing of the flight may be exported, or it cannot be
+ * flown again here (an aircraft or a task this build does not know).
+ *
+ * What is left out is decided by the fifty-a-second table and nothing else:
+ * a row is written only while the state sample it follows was kept. So strike
+ * stages and the stretches a drone flew itself are absent from this table for
+ * exactly the reason, and to exactly the extent, that they are absent from the
+ * other.
+ */
+export function fullFlightTable(run: Run, def: MissionDef | null, arena: Arena, rate = 250): FullTable | null {
+  if (!FULL_RATES.includes(rate)) throw new Error(`the full table can be written at ${FULL_RATES.join(', ')} rows a second, not ${rate}`);
+  const h = run.header;
+  if (h.inexact) return null;
+  const params = runParams(h);
+  if (!params || !arena.prepare(run)) return null;
+  const base = flightTable(run, def, arena.world);
+  if (!base) return null;
+  // The kept fifty-a-second samples, by tick.
+  const kept = new Map<number, number>();
+  for (let r = 0; r < base.rows; r++) kept.set(Math.round(base.data[r * base.columns + COL.t!]! * TICK_RATE), r);
+
+  const step = TICK_RATE / rate;
+  const cols = FULL_COLUMNS.length;
+  const data = new Float32Array(Math.ceil(h.ticks / step + 1) * cols);
+  const spawns = run.events.filter((e) => e.type === 'spawn').map((e) => e.tick);
+  const c = run.controls;
+  const st = run.state;
+  let rows = 0;
+  let control = 0;
+  let spawn = 0;
+  let worst = 0;
+  // Velocity at the row before, for the mean acceleration over a row.
+  let lvx = 0;
+  let lvy = 0;
+  let lvz = 0;
+  let fresh = true;
+  const quat = new Quaternion();
+  const right = new Vector3();
+  const up = new Vector3();
+  const fwd = new Vector3();
+  const window = step / TICK_RATE;
+  const DEG = 180 / Math.PI;
+
+  refly(run, arena.world, params, (ticks, q) => {
+    if (ticks % STATE_EVERY === 0) {
+      const i = ticks / STATE_EVERY;
+      if (i < st.count) {
+        const d = Math.hypot(st.pos[i * 3]! - q.pos.x, st.pos[i * 3 + 1]! - q.pos.y, st.pos[i * 3 + 2]! - q.pos.z);
+        if (d > worst) worst = d;
+      }
+    }
+    // A fresh drone was put on the pad since the last row: the change of velocity across that is not an acceleration.
+    while (spawn < spawns.length && spawns[spawn]! < ticks) {
+      spawn++;
+      fresh = true;
+    }
+    if (ticks % step !== 0) return;
+    const vx = q.vel.x;
+    const vy = q.vel.y;
+    const vz = q.vel.z;
+    const wasFresh = fresh;
+    const ax = (vx - lvx) / window;
+    const ay = (vy - lvy) / window;
+    const az = (vz - lvz) / window;
+    lvx = vx;
+    lvy = vy;
+    lvz = vz;
+    fresh = false;
+    const row = kept.get(Math.floor(ticks / STATE_EVERY) * STATE_EVERY);
+    if (row === undefined) return;
+    while (control + 1 < c.count && c.tick[control + 1]! <= ticks) control++;
+
+    const o = rows * cols;
+    const b = row * base.columns;
+    quat.copy(q.quat);
+    right.set(1, 0, 0).applyQuaternion(quat);
+    up.set(0, 1, 0).applyQuaternion(quat);
+    fwd.set(0, 0, -1).applyQuaternion(quat);
+    data[o + FCOL.t!] = ticks / TICK_RATE;
+    data[o + FCOL.episode!] = base.data[b + COL.episode!]!;
+    data[o + FCOL.stage!] = base.data[b + COL.stage!]!;
+    data[o + FCOL.px!] = q.pos.x;
+    data[o + FCOL.py!] = q.pos.y;
+    data[o + FCOL.pz!] = q.pos.z;
+    data[o + FCOL.qx!] = quat.x;
+    data[o + FCOL.qy!] = quat.y;
+    data[o + FCOL.qz!] = quat.z;
+    data[o + FCOL.qw!] = quat.w;
+    // The same angles the flight controller uses.
+    data[o + FCOL.roll!] = Math.atan2(-right.y, up.y) * DEG;
+    data[o + FCOL.pitch!] = Math.asin(Math.max(-1, Math.min(1, -fwd.y))) * DEG;
+    data[o + FCOL.heading!] = Math.atan2(-fwd.x, -fwd.z) * DEG;
+    data[o + FCOL.vx!] = vx;
+    data[o + FCOL.vy!] = vy;
+    data[o + FCOL.vz!] = vz;
+    data[o + FCOL.roll_rate!] = -q.omega.z * DEG;
+    data[o + FCOL.pitch_rate!] = -q.omega.x * DEG;
+    data[o + FCOL.yaw_rate!] = -q.omega.y * DEG;
+    // Specific force: acceleration less gravity, seen in the body's own axes.
+    const sx = ax;
+    const sy = ay + GRAVITY;
+    const sz = az;
+    data[o + FCOL.fx!] = wasFresh ? NaN : sx * right.x + sy * right.y + sz * right.z;
+    data[o + FCOL.fy!] = wasFresh ? NaN : sx * up.x + sy * up.y + sz * up.z;
+    data[o + FCOL.fz!] = wasFresh ? NaN : -(sx * fwd.x + sy * fwd.y + sz * fwd.z);
+    for (let k = 0; k < 4; k++) {
+      data[o + FCOL.w1! + k] = q.motorOmega[k]!;
+      data[o + FCOL.thrust1! + k] = q.motorThrust[k]!;
+      data[o + FCOL.m1! + k] = q.armed ? q.fc.motorOut[k]! : 0;
+    }
+    data[o + FCOL.volts!] = q.battery.voltage;
+    data[o + FCOL.amps!] = q.battery.current;
+    data[o + FCOL.used_mah!] = q.battery.usedMah;
+    data[o + FCOL.airspeed!] = q.airspeed;
+    data[o + FCOL.agl!] = q.agl;
+    data[o + FCOL.mass!] = q.params.mass + q.load;
+    data[o + FCOL.armed!] = q.armed ? 1 : 0;
+    data[o + FCOL.on_ground!] = q.onGround ? 1 : 0;
+    data[o + FCOL.crashed!] = q.crashed ? 1 : 0;
+    data[o + FCOL.goal_x!] = base.data[b + COL.goal_x!]!;
+    data[o + FCOL.goal_y!] = base.data[b + COL.goal_y!]!;
+    data[o + FCOL.goal_z!] = base.data[b + COL.goal_z!]!;
+    data[o + FCOL.a_roll!] = c.count > 0 ? c.sticks[control * 4]! : 0;
+    data[o + FCOL.a_pitch!] = c.count > 0 ? c.sticks[control * 4 + 1]! : 0;
+    data[o + FCOL.a_yaw!] = c.count > 0 ? c.sticks[control * 4 + 2]! : 0;
+    data[o + FCOL.a_throttle!] = c.count > 0 ? c.sticks[control * 4 + 3]! : 0;
+    rows++;
+  });
+  if (rows === 0) return null;
+  return { rows, columns: cols, data: data.subarray(0, rows * cols), droppedStrike: base.droppedStrike, droppedAuto: base.droppedAuto, reflyError: worst };
+}
+
 // ------------------------------------------------------------------ files
 
 /** A 2-D float32 array in NumPy's .npy format (version 1.0), readable with numpy.load. */
@@ -458,13 +668,17 @@ export interface IndexRow {
   refly_error_m: number | null;
   /** Path of the table, relative to the index; empty when the flight was left out. */
   file: string;
+  /** Rows of the full-rate table, when one was asked for and could be made; 0 otherwise. */
+  rows_full: number;
+  /** The full-rate table's file; empty when there is none. */
+  file_full: string;
   /** Why the flight has no table, when it has none. */
   left_out: string;
 }
 
 export const INDEX_COLUMNS: (keyof IndexRow)[] = [
   'id', 'pilot', 'attempt', 'kind', 'task', 'assist', 'input', 'quad', 'airframe', 'parts', 'mass_kg', 'thrust_to_weight', 'video_delay_ms', 'study', 'view', 'browser', 'game', 'started_at', 'received_at', 'seconds', 'fps',
-  'ended', 'completed', 'score', 'stars', 'medal', 'task_time', 'crashes', 'rows', 'rows_dropped_strike', 'rows_dropped_autopilot', 'refly', 'refly_error_m', 'file', 'left_out',
+  'ended', 'completed', 'score', 'stars', 'medal', 'task_time', 'crashes', 'rows', 'rows_dropped_strike', 'rows_dropped_autopilot', 'refly', 'refly_error_m', 'file', 'rows_full', 'file_full', 'left_out',
 ];
 
 function cell(v: unknown): string {
@@ -481,13 +695,25 @@ export interface ExportedFlight {
   index: IndexRow;
   /** The .npy file, or null when the flight has no table. */
   file: Uint8Array | null;
+  /** The full-rate .npy file, when one was asked for and the flight could be flown again closely enough. */
+  fileFull?: Uint8Array | null;
 }
 
 /**
  * Everything for one stored flight. Never throws for a bad flight: what went
  * wrong is written in `left_out`, so one broken recording does not stop an export.
  */
-export async function exportFlight(row: StoredRun, attempt: number, src: Source, fetchImpl: Fetch, arena: Arena, thisBuild: string, withRefly: boolean): Promise<ExportedFlight> {
+export async function exportFlight(
+  row: StoredRun,
+  attempt: number,
+  src: Source,
+  fetchImpl: Fetch,
+  arena: Arena,
+  thisBuild: string,
+  withRefly: boolean,
+  /** Also make the full-rate table, at this many rows a second (see FULL_RATES). 0: do not. */
+  fullRate = 0,
+): Promise<ExportedFlight> {
   const index: IndexRow = {
     id: row.id,
     pilot: row.username,
@@ -523,6 +749,8 @@ export async function exportFlight(row: StoredRun, attempt: number, src: Source,
     refly: 'skipped',
     refly_error_m: null,
     file: '',
+    rows_full: 0,
+    file_full: '',
     left_out: '',
   };
   let run: Run;
@@ -570,7 +798,17 @@ export async function exportFlight(row: StoredRun, attempt: number, src: Source,
   index.rows_dropped_strike = table.droppedStrike;
   index.rows_dropped_autopilot = table.droppedAuto;
   index.file = `flights/${row.id}.npy`;
-  return { index, file: npy(table) };
+  let fileFull: Uint8Array | null = null;
+  if (fullRate > 0) {
+    // Only a flight that flies again as it was flown: otherwise the recomputed quantities are of some other flight.
+    const full = fullFlightTable(run, def, arena, fullRate);
+    if (full && full.reflyError <= REFLY_CLOSE) {
+      index.rows_full = full.rows;
+      index.file_full = `flights_full/${row.id}.npy`;
+      fileFull = npy(full);
+    }
+  }
+  return { index, file: npy(table), fileFull };
 }
 
 /** Number each pilot's flights of each task in the order they were flown. */
@@ -588,7 +826,7 @@ export function attempts(rows: StoredRun[]): Map<string, number> {
 }
 
 /** The data sheet that goes with an export: what is in it, how to read it, what was left out. */
-export function dataSheet(rows: IndexRow[], thisBuild: string, when: string, filter: Filter): string {
+export function dataSheet(rows: IndexRow[], thisBuild: string, when: string, filter: Filter, fullRate = 0): string {
   const kept = rows.filter((r) => r.file);
   const left = rows.filter((r) => !r.file);
   const tally = (list: IndexRow[], key: (r: IndexRow) => string): string =>
@@ -628,6 +866,22 @@ Things to know before training on it:
 - **Rows are missing where the drone flew itself** (\`rows_dropped_autopilot\`): a drone with a GPS that loses its picture to a jammer returns on its own, and those sticks are not a person's.
 - **The goal** is where the task was sending the pilot: the next marker, the next landing circle, the pad when returning, the nearest thing still to be marked. It is NaN in lessons, in free flight, and for things that move.
 - Frames: world +X east, +Y up, +Z south. Heading 0 faces -Z. The quaternion turns body axes (+X right, +Y up, -Z forward) into world axes.
+
+## The full-rate tables
+
+Asked for with \`--full\`, \`flights_full/<id>.npy\` holds the same flight at ${fullRate > 0 ? fullRate : 250} rows a second with every quantity of the flight model: rotor speeds, thrust of each rotor, motor commands, specific force in body axes, angles, current. \`columns_full.json\` lists the columns.
+
+These are **recomputed, not measured**. A recording holds the pilot's controls and everything else that goes into the simulation, and the simulation is deterministic, so flying the recording again gives back what happened, tick for tick. A flight has a full table only if flown again it stayed within ${REFLY_CLOSE} m of its stored track (column \`refly\`: \`exact\` means it is the same flight to ${REFLY_EXACT * 1000} mm). The same rows are left out as in the table above, for the same reasons.
+
+## What this data is, and is not
+
+- **It is simulator data.** Every number comes from a model of a quadcopter, not from an aircraft. "Exact" means the simulation repeats itself, not that it matches anything real.
+- **The aircraft is an estimate.** Its mass, inertia, thrust and drag are typical values for its class and were never fitted to a real aircraft. A model trained on this learns this simulator's aircraft.
+- **There is no sensor noise, bias or delay** in the rates and specific force here, and there are no camera images. The pilot flew by a rendered picture that is not stored; it could be rendered again from a recording.
+- **The action is a stick position.** What it asks of the aircraft depends on the assist (column \`assist\`): in \`easy\` it is a climb rate, a tilt and a turn rate through a height-holding autopilot that exists only in this game. On a keyboard (column \`input\`) a stick is close to on or off.
+- **The pilots are mostly learners.** That is the point of the study of how people learn; it is not a set of expert demonstrations.
+
+What it supports: learning curves and the study of how people learn; imitation and offline reinforcement learning inside this simulator; human flights to compare a trained controller against. For a real aircraft it is a starting point at most: the simulator would first have to be fitted to that aircraft, and the action mapped to what its flight controller accepts.
 
 ## The index
 

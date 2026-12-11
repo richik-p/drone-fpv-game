@@ -378,3 +378,24 @@ are free choice or lab-issued codes.*
 - Runs recorded on different game versions being mixed in training.
 - Low frame rates: the controls are read once per frame, so a 20 fps player's
   inputs are coarse. The frame rate is stored so such runs can be filtered.
+
+---
+
+## Added 2026-12-11: what the data holds, and what it is for
+
+The owner asked whether this is data of use for training a real drone, with
+exact telemetry, rotor states, thrust and angles.
+
+- The recording holds controls and a fifty-a-second track. Rotor speeds,
+  thrust per rotor, specific force, angles and current are now written by the
+  export on request (`npm run export -- --full`), recomputed by flying each
+  recording again. They are exact for the simulation.
+- None of it is measurement of a real aircraft. The aircraft is an estimate,
+  there is no sensor noise or delay, there are no pictures, the action is a
+  stick, and most pilots are learners.
+- Good for: how people learn (the study's own question), and imitation or
+  offline reinforcement learning inside this simulator.
+- To matter for a real aircraft: choose the aircraft and the commands its
+  flight controller takes; fit the simulator to it from measured flights; add
+  a sensor model; treat radio or gamepad flights in the non-Easy assists as
+  the training set.

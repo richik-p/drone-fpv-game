@@ -13,6 +13,8 @@ import {
   exportFlight,
   fetchRecording,
   flightTable,
+  FULL_COLUMNS,
+  fullFlightTable,
   indexCsv,
   listRuns,
   npy,
@@ -297,6 +299,117 @@ describe('strike stages', () => {
   });
 });
 
+describe('the full-rate table, made by flying the recording again', () => {
+  const fcol = (name: string): number => FULL_COLUMNS.findIndex((c) => c.name === name);
+
+  it('is the flight that was recorded, with what the recording does not hold', () => {
+    const full = fullFlightTable(free, null, arena, 250)!;
+    const base = flightTable(free, null, arena.world)!;
+    expect(full.reflyError).toBeLessThanOrEqual(0.002);
+    expect(full.columns).toBe(FULL_COLUMNS.length);
+    // Four ticks a row, from the first tick flown.
+    expect(full.rows).toBe(Math.floor(free.header.ticks / 4));
+    const f = (row: number, name: string): number => full.data[row * full.columns + fcol(name)]!;
+    const b = (row: number, name: string): number => base.data[row * base.columns + col(name)]!;
+
+    // Where the two tables have the same instant they say the same thing, to the precision the recording keeps.
+    let compared = 0;
+    for (let r = 1; r < base.rows; r++) {
+      const k = Math.round(b(r, 't') * 250) - 1;
+      if (k < 0 || k >= full.rows) continue;
+      expect(f(k, 't')).toBeCloseTo(b(r, 't'), 5);
+      for (const name of ['px', 'py', 'pz']) expect(Math.abs(f(k, name) - b(r, name)), name).toBeLessThan(0.002);
+      for (const name of ['qx', 'qy', 'qz', 'qw']) expect(Math.abs(f(k, name) - b(r, name)), name).toBeLessThan(1e-4);
+      for (const name of ['vx', 'vy', 'vz']) expect(Math.abs(f(k, name) - b(r, name)), name).toBeLessThan(0.011);
+      for (const name of ['a_roll', 'a_pitch', 'a_yaw', 'a_throttle']) expect(f(k, name), name).toBe(b(r, name));
+      compared++;
+    }
+    expect(compared).toBeGreaterThan(300);
+
+    // What only the full table has, and that it hangs together as physics.
+    let airborne = 0;
+    for (let r = 0; r < full.rows; r++) {
+      const mass = f(r, 'mass');
+      expect(mass).toBeCloseTo(0.68, 5);
+      const thrust = f(r, 'thrust1') + f(r, 'thrust2') + f(r, 'thrust3') + f(r, 'thrust4');
+      expect(thrust).toBeGreaterThanOrEqual(0);
+      expect(Math.abs(f(r, 'roll'))).toBeLessThan(40);
+      expect(Math.abs(f(r, 'pitch'))).toBeLessThan(40);
+      if (f(r, 'armed') === 1 && f(r, 'on_ground') === 0 && f(r, 'agl') > 1.5) {
+        airborne++;
+        for (const w of ['w1', 'w2', 'w3', 'w4']) expect(f(r, w)).toBeGreaterThan(200);
+        // In the air the only force along the thrust axis besides thrust is a little drag: an accelerometer reads thrust over mass.
+        expect(Math.abs(f(r, 'fy') - thrust / mass), `row ${r}`).toBeLessThan(1.2);
+        expect(f(r, 'amps')).toBeGreaterThan(1);
+        expect(f(r, 'volts')).toBeGreaterThan(20);
+      }
+    }
+    expect(airborne).toBeGreaterThan(1000);
+    // It climbed at about the four metres a second the Easy assist's full stick asks for, and the table knows it.
+    const climbing = Array.from({ length: full.rows }, (_, r) => r).filter((r) => f(r, 't') > 1.2 && f(r, 't') < 1.9);
+    for (const r of climbing) expect(f(r, 'vy')).toBeGreaterThan(2.5);
+  });
+
+  it('can be written at every tick of the physics, or as slowly as the stored track', () => {
+    const every = fullFlightTable(free, null, arena, 1000)!;
+    expect(every.rows).toBe(free.header.ticks);
+    expect(every.data[fcol('t')]).toBeCloseTo(0.001, 6);
+    expect(every.data[every.columns + fcol('t')]).toBeCloseTo(0.002, 6);
+    const slow = fullFlightTable(free, null, arena, 50)!;
+    expect(slow.rows).toBe(Math.floor(free.header.ticks / 20));
+    expect(() => fullFlightTable(free, null, arena, 300)).toThrow(/rows a second/);
+  });
+
+  it('leaves out exactly what the other table leaves out', () => {
+    // The tutorial's flight, read against an operation whose second stage is a strike.
+    const basic = arena.mission('basic')!;
+    const def: MissionDef = {
+      ...basic,
+      id: 'mixed',
+      targets: [{ id: 'truck', kind: 'truck', label: 'Truck', x: 60, z: 60, heading: 0 }],
+      stages: [basic.stages[0]!, { type: 'strike', text: 'Destroy the truck', targets: ['truck'] }],
+    };
+    const base = flightTable(training, def, arena.world)!;
+    const full = fullFlightTable(training, def, arena, 250)!;
+    expect(base.droppedStrike).toBeGreaterThan(0);
+    const kept = new Set<number>();
+    for (let r = 0; r < base.rows; r++) kept.add(Math.round(base.data[r * base.columns + col('t')]! * 1000));
+    let last = 0;
+    for (let r = 0; r < full.rows; r++) {
+      const tick = Math.round(full.data[r * full.columns + fcol('t')]! * 1000);
+      expect(kept.has(Math.floor(tick / STATE_EVERY) * STATE_EVERY), `tick ${tick}`).toBe(true);
+      expect(full.data[r * full.columns + fcol('stage')]).toBe(0);
+      last = tick;
+    }
+    // Nothing from the strike stage: the table ends where the other one does.
+    const lastKept = Math.max(...kept);
+    expect(last).toBeLessThan(lastKept + STATE_EVERY);
+    // And an operation that is all strike has no full table either.
+    const blackout = arena.mission('blackout')!;
+    expect(fullFlightTable(strikeOnly, { ...blackout, stages: blackout.stages.filter((s) => s.type === 'strike') }, arena, 250)).toBeNull();
+  });
+
+  it('is written by the export only for a flight that flies again as it was flown', async () => {
+    const row = stored(free, 'p001', 'free', '2026-12-07T11:00:00Z');
+    const good = await exportFlight(row, 1, SRC, storage({ [row.file]: encodeRun(free) }).fetchImpl, arena, BUILD, true, 250);
+    expect(good.fileFull).not.toBeNull();
+    expect(good.index.rows_full).toBe(Math.floor(free.header.ticks / 4));
+    expect(good.index.file_full).toBe(`flights_full/${row.id}.npy`);
+    // Not asked for: not made.
+    const plain = await exportFlight(row, 1, SRC, storage({ [row.file]: encodeRun(free) }).fetchImpl, arena, BUILD, true);
+    expect(plain.fileFull ?? null).toBeNull();
+    expect(plain.index.rows_full).toBe(0);
+    // A stored track that does not belong to the controls: the recomputed flight would be some other flight, so there is no full table.
+    const pos = free.state.pos.slice();
+    for (let i = 300; i < pos.length; i += 3) pos[i] = pos[i]! + 4;
+    const odd: Run = { ...free, state: { ...free.state, pos } };
+    const bad = await exportFlight(row, 1, SRC, storage({ [row.file]: encodeRun(odd) }).fetchImpl, arena, BUILD, true, 250);
+    expect(bad.index.refly).toBe('diverged');
+    expect(bad.fileFull ?? null).toBeNull();
+    expect(bad.index.file_full).toBe('');
+  });
+});
+
 describe('checking a flight by flying it again', () => {
   it('finds a flight flown on this build exact', () => {
     const c = checkRefly(training, arena, BUILD);
@@ -403,16 +516,16 @@ describe('the index and the data sheet', () => {
   const line = (over: Partial<IndexRow>): IndexRow => ({
     id: 'a', pilot: 'p001', attempt: 1, kind: 'operation', task: 'basic', assist: 'easy', input: 'keyboard', quad: 'freestyle5', airframe: 'freestyle5', parts: '', mass_kg: 0.68, thrust_to_weight: 9.3, video_delay_ms: null, study: '', view: 'fpv', browser: 'chrome', game: BUILD,
     started_at: '2026-12-07T10:00:00Z', received_at: '2026-12-07T10:02:00Z', seconds: 61.5, fps: 59.94, ended: 'completed', completed: true, score: 1700, stars: 3, medal: '',
-    task_time: 60.25, crashes: 0, rows: 3075, rows_dropped_strike: 0, rows_dropped_autopilot: 0, refly: 'exact', refly_error_m: 0.00001234567, file: 'flights/a.npy', left_out: '', ...over,
+    task_time: 60.25, crashes: 0, rows: 3075, rows_dropped_strike: 0, rows_dropped_autopilot: 0, refly: 'exact', refly_error_m: 0.00001234567, file: 'flights/a.npy', rows_full: 0, file_full: '', left_out: '', ...over,
   });
 
   it('writes a CSV that survives commas and quotes', () => {
     const csv = indexCsv([line({}), line({ id: 'b', file: '', left_out: 'the recording, "b", could not be read', score: null })]);
     const lines = csv.trim().split('\n');
     expect(lines).toHaveLength(3);
-    expect(lines[0]!.split(',')).toHaveLength(35);
+    expect(lines[0]!.split(',')).toHaveLength(37);
     expect(lines[1]).toContain('a,p001,1,operation,basic,easy,keyboard');
-    expect(lines[1]).toContain(',61.5,59.94,completed,true,1700,3,,60.25,0,3075,0,0,exact,0.000012,flights/a.npy,');
+    expect(lines[1]).toContain(',61.5,59.94,completed,true,1700,3,,60.25,0,3075,0,0,exact,0.000012,flights/a.npy,0,,');
     expect(lines[2]!.endsWith(',"the recording, ""b"", could not be read"')).toBe(true);
   });
 

@@ -224,7 +224,7 @@ Progress and settings are kept in the browser's local storage on your device.
 
 Checked here:
 
-- 470 automated tests (`npm test`): rate curves, step response, hover point,
+- 474 automated tests (`npm test`): rate curves, step response, hover point,
   top speed, battery endurance, prop wash, ground effect, wind, crash rules,
   frame-rate independence, stick directions, controller mapping, rates import,
   every scoring metric, gate logic, trick detection, progress, a scripted
@@ -483,6 +483,40 @@ every column. Options: `--pilot`, `--task`, `--kind`, `--since`, `--limit`,
 
 Each flight is checked by flying it again from its recorded controls. Stages
 in which the task is to fly into a target are never exported.
+
+### Rotor speeds, thrust, accelerations, angles
+
+A recording holds the pilot's controls and, fifty times a second, where the
+drone was. It does not hold rotor speeds, thrust or accelerations, and does
+not need to: the simulation is deterministic, so flying a recording again
+gives every quantity of the flight model at every tick, as it was. Ask for
+them with:
+
+```bash
+npm run export -- --full
+```
+
+That adds `flights_full/<id>.npy` at 250 rows a second with 50 columns:
+position, attitude (quaternion and roll, pitch, heading), velocity, body
+rates, specific force in body axes (what an accelerometer would read, with no
+noise), the four rotor speeds, the thrust of each rotor, the motor commands,
+battery voltage and current, airspeed, height, mass, the goal and the sticks.
+`--full-rate 1000` writes every tick of the physics. A flight gets a full
+table only if, flown again, it stays within half a metre of its stored
+track; strike stages are left out exactly as in the other tables.
+
+### What this data is, and is not
+
+It is simulator data. The aircraft is an estimate of a class of quadcopter,
+never fitted to a real one; there is no sensor noise or delay and there are
+no camera images; the action is a stick position, which on the Easy assist
+means a climb rate, a tilt and a turn rate through an autopilot that exists
+only in this game; and most pilots are learners. It supports the study of how
+people learn, and imitation or offline reinforcement learning inside this
+simulator. For a real aircraft it is a starting point at most: the simulator
+would first have to be fitted to that aircraft from measured flights, and the
+action mapped to what its flight controller accepts. The data sheet the
+export writes says the same.
 
 ## Safety
 
