@@ -45,6 +45,8 @@ const SHOTS = [
   await page.addInitScript((q) => {
     try {
       localStorage.setItem('sticktime.settings.v1', JSON.stringify({ quality: q, autoQuality: false, schema: 2, opsAssist: 'easy', freeAssist: 'easy' }));
+      // Automated checks go past the pilot-name gate and send nothing.
+      localStorage.setItem('sticktime.nogate', '1');
     } catch {}
   }, quality);
   await page.goto(process.env.BASE_URL || 'http://127.0.0.1:5181/', { waitUntil: 'load', timeout: 120000 });

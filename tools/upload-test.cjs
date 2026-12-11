@@ -28,7 +28,7 @@ const HOST = 'https://izuovhkqdbjavbvhshzi.supabase.co';
   });
 
   // ----- the stand-in database
-  const db = { pilots: new Set(), files: new Map(), runs: [], down: false, calls: [] };
+  const db = { pilots: new Set(['kestrel']), files: new Map(), runs: [], down: false, calls: [], asks: true };
   if (!LIVE) {
     await context.route(`${HOST}/**`, async (route) => {
       const req = route.request();
@@ -40,6 +40,11 @@ const HOST = 'https://izuovhkqdbjavbvhshzi.supabase.co';
       if (!key) return route.fulfill({ status: 401, json: { message: 'No API key found in request' } });
       if (req.method() === 'OPTIONS') return route.fulfill({ status: 204, headers: { 'access-control-allow-origin': '*', 'access-control-allow-headers': '*', 'access-control-allow-methods': '*' } });
       const cors = { 'access-control-allow-origin': '*' };
+      if (path === '/rest/v1/rpc/pilot_exists' && req.method() === 'POST') {
+        // A database set up before the question existed has no such function.
+        if (!db.asks) return route.fulfill({ status: 404, headers: cors, json: { code: 'PGRST202', message: 'Could not find the function public.pilot_exists(name) in the schema cache' } });
+        return route.fulfill({ status: 200, headers: cors, json: db.pilots.has(String(JSON.parse(req.postData() || '{}').name).toLowerCase()) });
+      }
       if (path === '/rest/v1/pilots' && req.method() === 'POST') {
         const { username } = JSON.parse(req.postData());
         if (!/^[a-z0-9_-]{3,20}$/.test(username)) return route.fulfill({ status: 400, headers: cors, json: { code: '23514', message: 'violates check constraint "pilots_username_check"' } });
@@ -119,34 +124,46 @@ const HOST = 'https://izuovhkqdbjavbvhshzi.supabase.co';
     await page.waitForTimeout(400);
     await g(() => [...document.querySelectorAll('button')].find((b) => /Back to the menu/.test(b.textContent)).click());
     await page.waitForTimeout(500);
+    // A free flight ends on its own screen; the checks that follow read the title screen.
+    await g(() => window.__sticktime.showMenu());
+    await page.waitForTimeout(300);
   };
 
-  // ----- 1. No pilot name: nothing leaves the browser.
-  check(/NOT RECORDING/i.test(await chip()), `title screen says: "${await chip()}"`);
-  await hop(3300);
-  await settle();
-  if (!LIVE) check(db.calls.length === 0, `with no pilot name a flight sends nothing (${db.calls.length} requests)`);
-  check((await upload()).waiting === 0, 'and nothing is queued');
+  const state = () => g(() => window.__sticktime.debugState.state);
+  /** Type a name at the gate as a new or a returning pilot and wait for the gate's answer. */
+  const tryName = async (mode, typed) => {
+    await page.click(`.gate-modes [data-mode="${mode}"]`);
+    await page.fill('.pilot-input', typed);
+    await page.keyboard.press('Enter');
+    // The answer is read in the same breath as it is waited for: after a welcome the gate is gone within a second.
+    const answer = await page.waitForFunction(() => { const t = document.querySelector('.pilot-status'); return t && t.textContent && !/Checking/.test(t.textContent) ? t.textContent : false; }, null, { timeout: 30000 });
+    return answer.jsonValue();
+  };
 
-  // ----- 2. Choosing a name.
-  const pilot = LIVE ? `zz-test-${Date.now().toString(36)}`.slice(0, 20) : 'Fox_7';
-  await g(() => [...document.querySelectorAll('.chips .chip')][0].click());
-  await page.waitForTimeout(400);
-  await page.screenshot({ path: `${out}/upload-1-pilot.png` });
-  await page.fill('.pilot-input', 'no');
-  await page.keyboard.press('Enter');
-  await page.waitForTimeout(500);
-  const bad = await g(() => document.querySelector('.pilot-status').textContent);
+  // ----- 1. The gate: nobody reaches the game without a pilot name.
+  check((await state()) === 'gate' && (await page.locator('.screen.title').count()) === 0, 'a new visitor is met by the gate, not the title screen');
+  check(/recorded/.test(await page.locator('.screen.gate').innerText()), 'the gate says that flights are recorded before anything is typed');
+  if (!LIVE) check(db.calls.length === 0, `nothing has been sent yet (${db.calls.length} requests)`);
+  await page.screenshot({ path: `${out}/upload-1-gate.png` });
+  const bad = await tryName('create', 'no');
   check(/cannot be a pilot name/.test(bad), `a two-letter name is turned down: "${bad}"`);
-  await page.fill('.pilot-input', pilot);
-  await page.keyboard.press('Enter');
-  await page.waitForFunction(() => /Welcome|Flying as/.test(document.querySelector('.pilot-status').textContent), null, { timeout: 30000 });
-  const welcome = await g(() => document.querySelector('.pilot-status').textContent);
+
+  // ----- 2. A new pilot cannot take a name in use; a returning pilot cannot use a name nobody has.
+  const pilot = LIVE ? `zz-test-${Date.now().toString(36)}`.slice(0, 20) : 'Fox_7';
+  if (!LIVE) {
+    const taken = await tryName('create', 'Kestrel');
+    check(/taken/.test(taken) && /I already have a name/.test(taken) && (await state()) === 'gate', `a new pilot is refused a name in use: "${taken}"`);
+    const unknown = await tryName('login', 'nobody_here');
+    check(/no pilot called nobody_here/.test(unknown) && (await state()) === 'gate', `a returning pilot is told when the name is not known: "${unknown}"`);
+    check(db.pilots.size === 1, 'and neither attempt created a pilot');
+    await page.screenshot({ path: `${out}/upload-1-refused.png` });
+  }
+  const welcome = await tryName('create', pilot);
   const name = pilot.toLowerCase();
-  check(new RegExp(`Welcome, ${name}`).test(welcome), `"${welcome}"`);
+  check(new RegExp(`Welcome, ${name}`).test(welcome), `a free name is accepted: "${welcome}"`);
+  await page.waitForSelector('.screen.title', { timeout: 30000 });
   if (!LIVE) check(db.pilots.has(name), 'the name is in the database, in small letters');
   await page.screenshot({ path: `${out}/upload-2-welcome.png` });
-  await g(() => [...document.querySelectorAll('button')].find((b) => /^Back/.test(b.textContent.trim())).click());
   await page.waitForTimeout(400);
   check(new RegExp(`PILOT ${name}`, 'i').test(await chip()), `title screen says: "${await chip()}"`);
 
@@ -251,20 +268,47 @@ const HOST = 'https://izuovhkqdbjavbvhshzi.supabase.co';
     check(db.runs.filter((r) => r.kind === 'free').length === 2, 'back online, it is sent');
   }
 
-  // ----- 7. Stop recording.
-  await g(() => window.__sticktime.showMenu());
-  await page.waitForTimeout(300);
-  await g(() => [...document.querySelectorAll('.chips .chip')][0].click());
-  await page.waitForTimeout(300);
-  await g(() => [...document.querySelectorAll('button')].find((b) => /Stop recording/.test(b.textContent)).click());
-  await page.waitForTimeout(300);
-  await g(() => [...document.querySelectorAll('button')].find((b) => /^Back/.test(b.textContent.trim())).click());
-  await page.waitForTimeout(300);
-  check(/NOT RECORDING/i.test(await chip()), `after "Stop recording": "${await chip()}"`);
-  const before = db.calls.length;
-  await hop(3300);
-  await settle();
-  if (!LIVE) check(db.calls.length === before, 'and flights are no longer sent');
+  // ----- 7. Change pilot: back to the gate, and in again as a returning pilot.
+  const toGate = async () => {
+    await g(() => window.__sticktime.showMenu());
+    await page.waitForTimeout(300);
+    await g(() => [...document.querySelectorAll('.chips .chip')][0].click());
+    await page.waitForTimeout(300);
+    await g(() => [...document.querySelectorAll('button')].find((b) => /Change pilot|Enter a pilot name/.test(b.textContent)).click());
+    await page.waitForTimeout(300);
+  };
+  await toGate();
+  check((await state()) === 'gate', '"Change pilot" leads back to the gate');
+  const back = await tryName('login', pilot);
+  check(new RegExp(`Welcome back, ${name}`).test(back), `the same name gets the pilot back in: "${back}"`);
+  await page.waitForSelector('.screen.title', { timeout: 30000 });
+  check(new RegExp(name, 'i').test(await chip()), `title screen says: "${await chip()}"`);
+
+  if (!LIVE) {
+    // ----- 8. A database that cannot say whether a name exists (set up before the gate): the pilot is told what happened.
+    await toGate();
+    db.asks = false;
+    const made = await tryName('login', 'typo_7');
+    check(/no pilot called typo_7 until now/.test(made) && db.pilots.has('typo_7'), `on an older database a mistyped name is created, and the pilot is told: "${made}"`);
+    await page.waitForSelector('.screen.title', { timeout: 30000 });
+    db.asks = true;
+
+    // ----- 9. The database cannot be reached: retry, or fly without recording.
+    await toGate();
+    db.down = true;
+    const down = await tryName('login', pilot);
+    check(/could not be reached/.test(down) && (await state()) === 'gate', `with the database unreachable nobody is let in under a name: "${down}"`);
+    check(await page.locator('.gate-offline').isVisible(), 'and the gate offers to fly without recording');
+    await page.screenshot({ path: `${out}/upload-9-unreachable.png` });
+    await page.getByRole('button', { name: /Fly without recording/ }).click();
+    await page.waitForSelector('.screen.title', { timeout: 30000 });
+    check(/NOT RECORDING/i.test(await chip()), `title screen says: "${await chip()}"`);
+    db.down = false;
+    const before = db.calls.length;
+    await hop(3300);
+    await settle();
+    check(db.calls.length === before, 'and a flight flown that way sends nothing');
+  }
 
   if (!LIVE) console.log(`     requests seen by the stand-in: ${db.calls.length}; rows ${db.runs.length - 1}; files ${db.files.size}`);
   else console.log(`     LIVE: pilot ${name} and its flights are now in the real database`);

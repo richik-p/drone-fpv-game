@@ -283,6 +283,26 @@ describe('signing in with a name', () => {
   });
 });
 
+describe('asking whether a pilot exists', () => {
+  it('asks the database function and passes its answer on', async () => {
+    for (const there of [true, false]) {
+      const s = server(() => json(200, there));
+      const up = new Uploader(BACKEND, new MemoryQueue(), s.fetchImpl, plain, 'chrome');
+      expect(await up.pilotExists('fox_2')).toBe(there);
+      expect(s.calls[0]!.method).toBe('POST');
+      expect(s.calls[0]!.url).toBe('https://db.example/rest/v1/rpc/pilot_exists');
+      expect(JSON.parse(String(s.calls[0]!.body))).toEqual({ name: 'fox_2' });
+    }
+  });
+
+  it('says it cannot tell on a database without the function, and fails loudly on anything else', async () => {
+    const old = server(() => json(404, { code: 'PGRST202', message: 'Could not find the function public.pilot_exists(name) in the schema cache' }));
+    expect(await new Uploader(BACKEND, new MemoryQueue(), old.fetchImpl, plain, 'chrome').pilotExists('fox_2')).toBeNull();
+    const broken = server(() => json(503, { message: 'no' }));
+    await expect(new Uploader(BACKEND, new MemoryQueue(), broken.fetchImpl, plain, 'chrome').pilotExists('fox_2')).rejects.toThrow(/whether that pilot exists/);
+  });
+});
+
 describe('the leaderboard', () => {
   it('asks for one operation, best first, and returns the rows', async () => {
     const rows = [

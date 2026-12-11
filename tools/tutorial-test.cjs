@@ -20,6 +20,8 @@ const fs = require('fs');
   await page.addInitScript(() => {
     try {
       localStorage.setItem('sticktime.settings.v1', JSON.stringify({ quality: 'low', autoQuality: false, schema: 2 }));
+      // Automated checks go past the pilot-name gate and send nothing.
+      localStorage.setItem('sticktime.nogate', '1');
     } catch {}
   });
   await page.goto(process.env.BASE_URL || 'http://127.0.0.1:5173/', { waitUntil: 'load', timeout: 120000 });

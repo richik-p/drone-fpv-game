@@ -27,6 +27,8 @@ const BASE = process.env.BASE_URL || 'http://127.0.0.1:5173/';
         // Beauty shots of the water: a level camera with an ordinary lens.
         if (flat) Object.assign(s, { cameraTilt: 0, fov: 100, fisheye: 0 });
         localStorage.setItem('sticktime.settings.v1', JSON.stringify(s));
+        // Automated checks go past the pilot-name gate and send nothing.
+        localStorage.setItem('sticktime.nogate', '1');
       } catch {}
     },
     [quality, fpv ? 'fpv' : 'chase', scenario === 'water'],

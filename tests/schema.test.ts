@@ -8,6 +8,7 @@ import { PGlite } from '@electric-sql/pglite';
 import { beforeAll, describe, expect, it } from 'vitest';
 import schema from '../supabase/schema.sql?raw';
 import upgrade from '../supabase/leaderboard-builds.sql?raw';
+import pilotExists from '../supabase/pilot-exists.sql?raw';
 
 let db: PGlite;
 
@@ -107,6 +108,26 @@ describe('database access with the public key', () => {
     ]);
     const cols = Object.keys(stock.rows.length ? ((await db.query(`select * from public.leaderboard_stock limit 1`)).rows[0] as object) : {}).sort();
     expect(cols).toEqual(['assist', 'created_at', 'quad', 'score', 'stars', 'task', 'time', 'username']);
+  });
+
+  it('answers whether a pilot exists, for one name at a time, without letting pilots be listed', async () => {
+    await db.exec('reset role');
+    await db.exec('set role anon');
+    const ask = async (name: string): Promise<boolean> => (await db.query<{ there: boolean }>('select public.pilot_exists($1) as there', [name])).rows[0]!.there;
+    expect(await ask('p001')).toBe(true);
+    expect(await ask('P001')).toBe(true);
+    expect(await ask('nobody-here')).toBe(false);
+    // Asking created nobody, and the table itself is as closed as before.
+    expect(await ask('nobody-here')).toBe(false);
+    expect((await db.query('select * from public.pilots')).rows).toHaveLength(0);
+  });
+
+  it('the script that adds the question to an older database can be run twice', async () => {
+    await db.exec('reset role');
+    await db.exec(pilotExists);
+    await db.exec(pilotExists);
+    await db.exec('set role anon');
+    expect((await db.query<{ there: boolean }>(`select public.pilot_exists('p001') as there`)).rows[0]!.there).toBe(true);
   });
 
   it('the small script for an older database gives the same two boards, and can be run twice', async () => {

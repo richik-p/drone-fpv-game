@@ -20,7 +20,8 @@ where the drone holds its height and levels itself, and takes less help as it
 gets comfortable. The campaign is fiction: no real conflict is shown, nobody
 is modelled, and the things to find and hit are vehicles, stores and aerials.
 
-No install for players, no account, no downloads at run time: every texture,
+No install for players, no email or password (a pilot name is the whole
+account), no downloads at run time: every texture,
 tree, building and sound is generated in the page.
 
 ![A strike run on a fuel truck at the road block](docs/strike.png)
@@ -180,10 +181,15 @@ so use it when you are practising for a real quad.
 - **Settings to match your quad:** rates (paste the output of `diff` from the
   Betaflight CLI to import them), throttle limit and throttle curve, camera
   tilt, field of view, lens curve, and an optional video-link delay.
-- **Pilot name and leaderboard:** enter a pilot name (nothing else) and your
-  flights are recorded and sent to the research study the game is built for,
-  and your best scores go on a public leaderboard. Without a name nothing is
-  recorded or sent. See `specs/telemetry-plan.md`.
+- **Pilot name and leaderboard:** the game opens on a gate that asks who is
+  flying, and says before anything is typed that every flight is recorded
+  under that name, sent to a research study, and that best scores are public.
+  A new pilot takes a name nobody has (a name in use is refused, with both
+  ways on: "I already have a name", or pick another). A returning pilot gives
+  the name they have (a name nobody has is refused, not turned into a new
+  account by a typing mistake). The name is the whole account: no email, no
+  password, the same name on any device. If the flight database cannot be
+  reached, the gate offers a retry or flying without recording.
 - **Replay:** watch the flight you just flew, from the after-action screen or
   the pause menu: time bar, slow motion, first or third person, your own
   sticks on screen. **Save to a file** keeps the recording.
@@ -218,7 +224,7 @@ Progress and settings are kept in the browser's local storage on your device.
 
 Checked here:
 
-- 458 automated tests (`npm test`): rate curves, step response, hover point,
+- 470 automated tests (`npm test`): rate curves, step response, hover point,
   top speed, battery endurance, prop wash, ground effect, wind, crash rules,
   frame-rate independence, stick directions, controller mapping, rates import,
   every scoring metric, gate logic, trick detection, progress, a scripted
@@ -279,6 +285,13 @@ Not checked:
   Needle it flew itself out and handed back; in Blackout, where a sentry
   watches the jammer, the returning drone was seen and shot down. Whether
   that makes the part worth carrying there is untested by a person.
+- **The gate has only met a stand-in database.** Every path through it is
+  run in a browser against a stand-in; the live database does not have the
+  function it asks until `supabase/pilot-exists.sql` is run, so in production
+  the fallback path is what is in use today.
+- **Anyone can enter anyone's name.** A name is the whole account and there
+  is no password, by the owner's decision. The gate stops accidents (two
+  people picking the same name without knowing), not impersonation.
 - **The study link and the stock-only leaderboard have not been used by
   anyone.** The link is checked in a browser run; the stock board is tested
   against a real Postgres, and does not exist in the live database until its
@@ -421,6 +434,12 @@ of pilots. Three things keep the data usable:
   the export's index). `?study=off` undoes it. It is a setting in the
   pilot's own browser, not a lock: it keeps honest pilots on one aircraft and
   tells you who was asked to be.
+
+**One more script for an existing database:** `supabase/pilot-exists.sql`
+adds one function, so the gate can ask whether a pilot name exists without
+creating it. Until it is run the game still works, but a returning pilot who
+mistypes their name is told that a new pilot was created under what they
+typed, instead of "no pilot by that name".
 
 The leaderboard has two boards: any aircraft, and the stock five-inch only.
 A database set up before the workshop existed needs one small script run

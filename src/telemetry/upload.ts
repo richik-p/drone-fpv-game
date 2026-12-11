@@ -203,6 +203,24 @@ export class Uploader {
     return 'new';
   }
 
+  /**
+   * Is there a pilot by this name? Asks without creating one.
+   * @returns true or false, or null when this database cannot say: it was set
+   * up before the question existed (supabase/pilot-exists.sql adds it).
+   */
+  async pilotExists(username: string): Promise<boolean | null> {
+    const res = await this.fetchImpl(`${this.backend.url}/rest/v1/rpc/pilot_exists`, {
+      method: 'POST',
+      headers: this.headers({ 'Content-Type': 'application/json', Accept: 'application/json' }),
+      body: JSON.stringify({ name: username }),
+    });
+    if (res.status === 404) return null;
+    if (!res.ok) throw await this.failure(res, 'the question whether that pilot exists');
+    const there = (await res.json()) === true;
+    if (there) this.known.add(username);
+    return there;
+  }
+
   /** Queue a recorded flight for sending, and start sending. Resolves once it is safely in the queue. */
   async add(run: Run, username: string, ended: RunEnding): Promise<void> {
     // Busy from the moment the flight is handed over, not only once it is on the wire.

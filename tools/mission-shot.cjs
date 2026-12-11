@@ -12,6 +12,8 @@ const { chromium } = require('playwright');
   await page.addInitScript((q) => {
     try {
       localStorage.setItem('sticktime.settings.v1', JSON.stringify({ quality: q, autoQuality: false, opsAssist: 'acro', freeAssist: 'acro', showSticks: false, schema: 2 }));
+      // Automated checks go past the pilot-name gate and send nothing.
+      localStorage.setItem('sticktime.nogate', '1');
     } catch {}
   }, quality);
   await page.goto(process.env.BASE_URL || 'http://127.0.0.1:5173/', { waitUntil: 'load', timeout: 120000 });

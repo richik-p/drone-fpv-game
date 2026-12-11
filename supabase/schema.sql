@@ -16,6 +16,21 @@ create table if not exists public.pilots (
   created_at timestamptz not null default now()
 );
 
+-- Is there a pilot by this name? The game asks before letting a returning pilot in.
+-- It answers yes or no for one name; it cannot be used to list pilots.
+create or replace function public.pilot_exists(name text)
+returns boolean
+language sql
+stable
+security definer
+set search_path = public
+as $$
+  select exists (select 1 from public.pilots p where p.username = lower(name));
+$$;
+
+revoke all on function public.pilot_exists(text) from public;
+grant execute on function public.pilot_exists(text) to anon, authenticated;
+
 -- ---------------------------------------------------------------- flights
 
 create table if not exists public.runs (

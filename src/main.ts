@@ -22,8 +22,9 @@ import { refly } from './telemetry/refly';
 import { blankStateSample, encodeRun, runSeconds, sampleState, sampleSticks, type Run, type RunKind } from './telemetry/run';
 import { BACKEND } from './telemetry/config';
 import { browserCompress, browserFamily, makeQueue, NoSuchBoard, pilotName, Uploader, type RunEnding } from './telemetry/upload';
+import { enterAs } from './telemetry/gate';
 import { ASSIST_INFO, missionLoad, missionReach } from './game/missionTypes';
-import { LeaderboardScreen, pilotScreen } from './ui/pilot';
+import { LeaderboardScreen, pilotGate, pilotScreen } from './ui/pilot';
 import { ReplayScreen } from './ui/replay';
 import { InputManager, type InputFrame } from './input/manager';
 import { GameView, type FrameState, type ViewMode } from './render/view';
@@ -130,7 +131,7 @@ function hoverThrottle(p: QuadParams): number {
   return Math.max(0.05, Math.min(0.9, (command - p.idle) / (1 - p.idle)));
 }
 
-type State = 'menu' | 'ops' | 'school' | 'info' | 'briefing' | 'mbrief' | 'free' | 'flying' | 'paused' | 'debrief' | 'mdebrief' | 'settings' | 'setup' | 'checklist' | 'replay' | 'pilot' | 'leaderboard' | 'workshop';
+type State = 'menu' | 'ops' | 'school' | 'info' | 'briefing' | 'mbrief' | 'free' | 'flying' | 'paused' | 'debrief' | 'mdebrief' | 'settings' | 'setup' | 'checklist' | 'replay' | 'pilot' | 'leaderboard' | 'workshop' | 'gate';
 
 const LOSS_TEXT: Record<DroneLoss, string> = {
   crash: 'Drone lost',
@@ -259,6 +260,16 @@ class Game {
   private recorder: RunRecorder | null = null;
   /** The name flights are recorded and sent under. Null: nothing is sent anywhere. */
   private callsign: string | null = loadPilot(this.store);
+  /** This visit is flown without a name and without recording: the database could not be reached at the gate. Not kept between visits. */
+  private unrecorded = false;
+  /** Set by the automated checks, which must not send flights: the gate is skipped and nothing is recorded. */
+  private readonly noGate = (() => {
+    try {
+      return this.store.getItem('sticktime.nogate') === '1';
+    } catch {
+      return false;
+    }
+  })();
   private readonly uploader = new Uploader(BACKEND, makeQueue(), (url, init) => fetch(url, init), browserCompress, browserFamily(navigator.userAgent));
   /** The current flight has been handed to the uploader. */
   private runSent = false;
@@ -415,6 +426,7 @@ class Game {
     if (this.callsign) void this.uploader.flush();
     window.addEventListener('online', () => void this.uploader.flush());
 
+    // Nobody flies before saying who they are: showMenu sends a visitor without a name to the gate.
     this.showMenu();
     requestAnimationFrame((t) => {
       this.last = t;
@@ -458,6 +470,10 @@ class Game {
   }
 
   private showMenu(): void {
+    if (!this.callsign && !this.unrecorded && !this.noGate) {
+      this.showGate();
+      return;
+    }
     this.endFlight();
     this.state = 'menu';
     const c = this.controllerStatus();
@@ -894,27 +910,35 @@ class Game {
     this.state = 'pilot';
     this.setScreen(
       pilotScreen(this.callsign, {
-        save: async (typed) => {
-          const name = pilotName(typed);
-          if (!name) return { ok: false, text: 'That cannot be a pilot name: 3 to 20 letters, digits, _ or -.' };
-          let text: string;
-          try {
-            text = (await this.uploader.registerPilot(name)) === 'new' ? `Welcome, ${name}. Your flights are recorded from now on.` : `Welcome back, ${name}. Your flights are recorded from now on.`;
-          } catch {
-            // No connection: the name is kept here and registered with the first flight that gets through.
-            text = `Flying as ${name}. The flight database could not be reached; flights are kept here and sent when it can be.`;
-          }
-          this.callsign = name;
-          savePilot(this.store, name);
-          void this.uploader.flush();
-          return { ok: true, text };
-        },
-        signOut: () => {
+        change: () => {
           this.callsign = null;
           savePilot(this.store, null);
-          this.showPilot();
+          this.unrecorded = false;
+          this.showGate();
         },
         back: () => this.showMenu(),
+      }),
+    );
+  }
+
+  /** The door: a pilot name, new or returning, before anything else. */
+  private showGate(): void {
+    this.endFlight();
+    this.state = 'gate';
+    this.setScreen(
+      pilotGate({
+        enter: (mode, typed) => enterAs(this.uploader, mode, typed),
+        done: (name) => {
+          this.callsign = name;
+          savePilot(this.store, name);
+          this.unrecorded = false;
+          void this.uploader.flush();
+          this.showMenu();
+        },
+        unrecorded: () => {
+          this.unrecorded = true;
+          this.showMenu();
+        },
       }),
     );
   }

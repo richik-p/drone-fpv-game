@@ -18,6 +18,8 @@ const fs = require('fs');
   await page.addInitScript(() => {
     try {
       localStorage.setItem('sticktime.settings.v1', JSON.stringify({ quality: 'low', autoQuality: false, freeAssist: 'acro', schema: 2 }));
+      // Automated checks go past the pilot-name gate and send nothing.
+      localStorage.setItem('sticktime.nogate', '1');
     } catch {}
     const pad = {
       id: 'Fake Radio TX16 Joystick (Vendor: 1209 Product: 4f54)',

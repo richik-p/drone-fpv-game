@@ -1,23 +1,67 @@
 /**
  * The pilot name screen and the leaderboard.
  *
- * A pilot name is the whole account: no email, no password. Flights flown
- * under a name are recorded and sent to the study; without one, nothing is.
+ * A pilot name is the whole account: no email, no password. Nobody flies
+ * before giving one (the gate), and every flight under it is recorded and sent
+ * to the study. The gate says so before anything is typed.
  */
 
 import { AIRFRAMES, type AirframeId } from '../sim/parts';
+import { NAME_RULE, type GateMode, type GateResult } from '../telemetry/gate';
 import './pilot.css';
 import { clock, h, TextCell } from './dom';
 import { btn, pageHead } from './screens';
 
 export interface PilotActions {
-  /** Take this name. Resolves with a line to show: a welcome, or why not. */
-  save(name: string): Promise<{ ok: boolean; text: string }>;
-  signOut(): void;
+  /** Give the name up here and go back to the gate. */
+  change(): void;
   back(): void;
 }
 
+/** What a visitor is told before anything of theirs is recorded. One wording, wherever it is shown. */
+const RECORDING_NOTICE =
+  'Every flight is recorded under your pilot name (your controls and the path of the drone) and sent to a research study, and your best scores appear on a public leaderboard. Do not use your real name.';
+
+/** Who is flying, and the way to be someone else. */
 export function pilotScreen(current: string | null, a: PilotActions): HTMLElement {
+  return h(
+    'div',
+    { class: 'screen centered' },
+    h(
+      'div',
+      { class: 'card', style: 'width:min(560px,100%)' },
+      h('header', null, h('span', { class: 'label' }, 'Pilot'), h('h2', null, current ? `Flying as ${current}` : 'Not recording')),
+      current
+        ? h('p', { class: 'note' }, RECORDING_NOTICE)
+        : h('p', { class: 'note' }, 'The flight database could not be reached when the game started, so nothing on this visit is recorded or sent. Enter a pilot name to record your flights.'),
+      current ? h('p', null, 'The name is your whole account: enter the same one on any device to carry on.') : null,
+      h(
+        'div',
+        { class: 'actions' },
+        btn(current ? 'Change pilot' : 'Enter a pilot name', a.change, { primary: !current, small: current ? 'someone else is flying' : '' }),
+        btn('Back', a.back, { quiet: true, small: 'Esc' }),
+      ),
+    ),
+  );
+}
+
+export interface GateActions {
+  /** Try to come in under this name, as a new pilot or a returning one. */
+  enter(mode: GateMode, name: string): Promise<GateResult>;
+  /** The name was accepted. */
+  done(name: string): void;
+  /** Fly without a name and without recording: offered only when the database cannot be reached. */
+  unrecorded(): void;
+}
+
+/**
+ * The door of the game: nobody flies before saying who they are. Two ways in,
+ * kept apart: a new pilot takes a name nobody has; a returning pilot gives the
+ * name they have.
+ */
+export function pilotGate(a: GateActions): HTMLElement {
+  let mode: GateMode = 'create';
+  let busy = false;
   const input = h('input', {
     type: 'text',
     class: 'pilot-input',
@@ -26,51 +70,89 @@ export function pilotScreen(current: string | null, a: PilotActions): HTMLElemen
     autocapitalize: 'off',
     spellcheck: 'false',
     placeholder: 'pilot name',
-    value: current ?? '',
     'aria-label': 'Pilot name',
     'data-autofocus': '',
   });
   const status = new TextCell(h('p', { class: 'pilot-status', role: 'status' }));
-  let busy = false;
+  const hint = h('p', null);
+  const tabs = h('div', { class: 'seg gate-modes', role: 'radiogroup', 'aria-label': 'New or returning pilot' });
+  const go = btn('Create and start', () => submit(), { primary: true, small: 'Enter' });
+  const offline = h('div', { class: 'actions gate-offline', hidden: true }, btn('Fly without recording', a.unrecorded, { small: 'nothing is saved or sent' }));
+
+  const draw = (): void => {
+    tabs.replaceChildren(
+      ...(
+        [
+          ['create', 'New pilot'],
+          ['login', 'I already have a name'],
+        ] as const
+      ).map(([value, label]) =>
+        h(
+          'button',
+          {
+            class: `tab${value === mode ? ' on' : ''}`,
+            type: 'button',
+            role: 'radio',
+            'aria-checked': value === mode,
+            'data-mode': value,
+            onclick: () => {
+              if (busy || value === mode) return;
+              mode = value;
+              status.set('');
+              status.el.classList.remove('bad');
+              draw();
+              input.focus();
+            },
+          },
+          label,
+        ),
+      ),
+    );
+    hint.textContent = mode === 'create' ? 'Pick a name nobody has. It is your whole account: no email, no password.' : 'Enter the name you chose before, on this device or any other.';
+    const label = go.querySelector('span');
+    if (label) label.textContent = mode === 'create' ? 'Create and start' : 'Continue';
+  };
+
   const submit = (): void => {
     if (busy) return;
     busy = true;
     status.el.classList.remove('bad');
     status.set('Checking...');
-    void a.save(input.value).then((r) => {
+    void a.enter(mode, input.value).then((r) => {
       busy = false;
       status.el.classList.toggle('bad', !r.ok);
       status.set(r.text);
+      if (r.ok) {
+        // Long enough to read the welcome, short enough not to be a wait.
+        busy = true;
+        window.setTimeout(() => a.done(r.name), 900);
+        return;
+      }
+      offline.hidden = r.unreachable !== true;
+      input.focus();
+      input.select();
     });
   };
   input.addEventListener('keydown', (e) => {
     if (e.key === 'Enter') submit();
-    else if (e.key === 'Escape') a.back();
   });
+  draw();
 
   return h(
     'div',
-    { class: 'screen centered' },
+    { class: 'screen centered gate' },
     h(
       'div',
-      { class: 'card', style: 'width:min(560px,100%)' },
-      h('header', null, h('span', { class: 'label' }, 'Pilot'), h('h2', null, current ? `Flying as ${current}` : 'Choose a pilot name')),
+      { class: 'card', style: 'width:min(600px,100%)' },
+      h('header', null, h('span', { class: 'label' }, 'Before you fly'), h('h2', null, 'Who is flying?')),
       // The one thing a visitor must be told before anything is recorded.
-      h(
-        'p',
-        { class: 'note' },
-        'Flights you fly under a pilot name are recorded (your controls and the path of the drone) and sent to a research study, and your best scores appear on the public leaderboard. Without a name, nothing is recorded or sent.',
-      ),
-      h('p', null, 'The name is your whole account: type the same one on any device to carry on. Do not use your real name.'),
-      h('div', { class: 'pilot-row' }, input, btn(current ? 'Change' : 'Start recording', submit, { primary: true, small: 'Enter' })),
-      h('p', { class: 'help' }, '3 to 20 letters, digits, _ or -. Capitals are turned into small letters.'),
+      h('p', { class: 'note' }, RECORDING_NOTICE),
+      tabs,
+      hint,
+      h('div', { class: 'pilot-row' }, input, go),
+      h('p', { class: 'help' }, NAME_RULE),
       status.el,
-      h(
-        'div',
-        { class: 'actions' },
-        current ? btn('Stop recording', a.signOut, { small: 'forget the name here' }) : null,
-        btn('Back', a.back, { quiet: true, small: 'Esc' }),
-      ),
+      offline,
     ),
   );
 }

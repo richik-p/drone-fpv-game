@@ -16,6 +16,8 @@ const fs = require('fs');
   await page.addInitScript((q) => {
     try {
       if (!localStorage.getItem('sticktime.settings.v1')) localStorage.setItem('sticktime.settings.v1', JSON.stringify({ quality: q }));
+      // Automated checks go past the pilot-name gate and send nothing.
+      localStorage.setItem('sticktime.nogate', '1');
     } catch {}
   }, quality);
   const t0 = Date.now();
