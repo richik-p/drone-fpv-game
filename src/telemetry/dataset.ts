@@ -784,7 +784,9 @@ export async function exportFlight(
     index.mass_kg = flown.mass;
     index.thrust_to_weight = (flown.motors.length * flown.maxThrust) / (flown.mass * GRAVITY);
   }
-  const def = run.header.kind === 'operation' ? arena.mission(run.header.task) : null;
+  const known = run.header.kind === 'operation' ? arena.mission(run.header.task) : null;
+  // A pilot may have launched from another of the operation's pads: "home" is then that pad.
+  const def = known && run.header.plan ? { ...known, launch: run.header.plan.launch } : known;
   if (run.header.kind === 'operation' && !def) {
     // Without the operation's definition its strike stages cannot be told apart, so none of it is exported.
     index.left_out = `this build has no operation called ${run.header.task}`;

@@ -51,6 +51,11 @@ export function buildMissions(scenery: Scenery): MissionDef[] {
     return { x: b.x + ((b.x - a.x) / l) * metres, z: b.z + ((b.z - a.z) / l) * metres, agl, radius };
   };
   const launchAt = (spot: string): { x: number; z: number; heading: number } => ({ x: place(spot).x, z: place(spot).z, heading: place(spot).heading ?? 0 });
+  // The pads an operation may offer besides its own.
+  const FIELD = { name: 'The field', ...FIELD_LAUNCH };
+  const SOUTH = { name: 'The tree line, south of the village', ...launchAt('op.southLaunch') };
+  const WEST = { name: 'West of the village', ...launchAt('op.westLaunch') };
+  const SHED = { name: 'The shed by the field', ...launchAt('op.shedLaunch') };
 
   // The convoy drives the main road westward from the east edge of the map to the road block.
   const stop = place('convoyStop');
@@ -85,6 +90,7 @@ export function buildMissions(scenery: Scenery): MissionDef[] {
         O('Come back to the pad and land on it. Prompts on the screen tell you which control to use.', 'launch'),
       ],
       launch: FIELD_LAUNCH,
+      launchName: 'The field',
       drones: 5,
       timeLimit: 600,
       parTime: 120,
@@ -126,6 +132,8 @@ export function buildMissions(scenery: Scenery): MissionDef[] {
         B('You have three drones. Lose one and the next lifts from the pad.'),
       ],
       launch: FIELD_LAUNCH,
+      launchName: 'The field',
+      launches: [WEST],
       drones: 3,
       timeLimit: 300,
       parTime: 110,
@@ -161,6 +169,7 @@ export function buildMissions(scenery: Scenery): MissionDef[] {
         O('Then land in the circle on the track south of the warehouse. You flew over it on the way in. Nothing here is guarded and the clock is generous.', 'drops'),
       ],
       launch: launchAt('op.shedLaunch'),
+      launchName: SHED.name,
       drones: 3,
       timeLimit: 420,
       parTime: 120,
@@ -206,6 +215,8 @@ export function buildMissions(scenery: Scenery): MissionDef[] {
         'Come back and land when all four are marked.',
       ],
       launch: launchAt('op.southLaunch'),
+      launchName: SOUTH.name,
+      launches: [WEST],
       drones: 3,
       timeLimit: 360,
       parTime: 150,
@@ -242,6 +253,9 @@ export function buildMissions(scenery: Scenery): MissionDef[] {
         B('There is a breeze from the west. Watch the smoke.'),
       ],
       launch: FIELD_LAUNCH,
+      launchName: 'The field',
+      // (Not the tree line south of the village: the post at the silos looks straight at it.)
+      launches: [SHED],
       drones: 3,
       timeLimit: 420,
       parTime: 170,
@@ -280,6 +294,8 @@ export function buildMissions(scenery: Scenery): MissionDef[] {
         O('To finish, set the drone down between the legs of the water tower north of the village. The tower is just outside the reach of the post: come at it from the north. Three drones.', 'drops'),
       ],
       launch: launchAt('op.westLaunch'),
+      launchName: WEST.name,
+      launches: [SOUTH],
       drones: 3,
       timeLimit: 420,
       parTime: 170,
@@ -315,6 +331,7 @@ export function buildMissions(scenery: Scenery): MissionDef[] {
         'The clock matters on this one.',
       ],
       launch: launchAt('op.westLaunch'),
+      launchName: WEST.name,
       drones: 4,
       timeLimit: 240,
       parTime: 95,
@@ -360,6 +377,8 @@ export function buildMissions(scenery: Scenery): MissionDef[] {
         B('Five drones. Three targets.'),
       ],
       launch: launchAt('op.southLaunch'),
+      launchName: SOUTH.name,
+      launches: [WEST, FIELD],
       drones: 5,
       timeLimit: 360,
       parTime: 140,
@@ -393,6 +412,8 @@ export function buildMissions(scenery: Scenery): MissionDef[] {
         B('Five drones. Three targets.'),
       ],
       launch: launchAt('op.southLaunch'),
+      launchName: SOUTH.name,
+      launches: [WEST],
       drones: 5,
       timeLimit: 360,
       parTime: 150,
@@ -426,6 +447,7 @@ export function buildMissions(scenery: Scenery): MissionDef[] {
         B('Six drones. A breeze from the south-west.'),
       ],
       launch: FIELD_LAUNCH,
+      launchName: 'The field',
       drones: 6,
       timeLimit: 170,
       parTime: 85,
@@ -454,6 +476,7 @@ export function buildMissions(scenery: Scenery): MissionDef[] {
         K('One sentry post, on the far side of the clearing. Four drones.', 'sentries'),
       ],
       launch: { x: 0, z: 40, heading: -1.9 },
+      launchName: 'The field',
       drones: 4,
       timeLimit: 420,
       parTime: 170,

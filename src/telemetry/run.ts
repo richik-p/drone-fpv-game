@@ -19,6 +19,7 @@
 
 import type { QuadParams } from '../sim/params';
 import type { ControllerConfig } from '../sim/controller';
+import type { PlanRecord } from '../game/plan';
 import type { WindConfig } from '../sim/world';
 
 /** Bumped when the layout of a run changes. */
@@ -65,6 +66,8 @@ export interface RunHeader {
   build?: BuildRecord;
   /** "stock": the pilot was pinned to the stock five-inch by the lab's study link. Absent otherwise. */
   study?: string;
+  /** What the pilot planned before an operation: where they launched from, the route they drew, their turn-back point. Absent when there was no plan. */
+  plan?: PlanRecord;
   /** The flight controller's settings, as given to the simulation. */
   controller: Partial<ControllerConfig>;
   /** FPV camera uptilt (deg): what "ahead" looked like to the pilot. */

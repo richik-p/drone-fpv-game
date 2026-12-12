@@ -1954,3 +1954,154 @@ ol.orders {
   gap: 9px;
   margin: 0;
 }
+
+/* ----- the plan screen, and the small map in flight */
+.card.plan {
+  width: min(1120px, 96vw);
+}
+
+.plan-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 300px;
+  gap: 18px;
+  align-items: start;
+}
+
+.plan-left,
+.plan-right {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+
+canvas.planmap {
+  width: 100%;
+  height: min(44vh, 400px);
+  aspect-ratio: auto;
+  cursor: crosshair;
+  touch-action: none;
+}
+
+.plan-right h3 {
+  margin: 6px 0 0;
+}
+
+.plan-pads {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.plan-pads .pad {
+  text-align: left;
+  padding: 6px 10px;
+  border-radius: 4px;
+  border: 1px solid var(--line);
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+
+.plan-pads .pad.on {
+  border-color: var(--signal);
+  background: rgba(255, 106, 0, 0.14);
+}
+
+.plan-figures {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 2px 14px;
+  margin: 0;
+  font-variant-numeric: tabular-nums;
+}
+
+.plan-figures dt {
+  color: var(--dim, #9aa8b4);
+}
+
+.plan-figures dd {
+  margin: 0;
+  font-weight: 650;
+}
+
+.plan-notes {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  font-size: 13.5px;
+  line-height: 1.35;
+}
+
+.plan-notes li {
+  padding-left: 10px;
+  border-left: 3px solid var(--line);
+}
+
+.plan-notes li.good {
+  border-left-color: var(--ok);
+}
+
+.plan-notes li.warn {
+  border-left-color: var(--warn);
+}
+
+.plan-notes li.bad {
+  border-left-color: var(--bad);
+  color: #ffd9d9;
+}
+
+.plan-tools {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.legend .lg.clear::before {
+  background: #fff;
+}
+
+.legend .lg.far::before {
+  background: #ffd23c;
+}
+
+.minimap {
+  position: absolute;
+  left: 4%;
+  bottom: 17%;
+  border: 1px solid rgba(255, 255, 255, 0.35);
+  border-radius: 4px;
+  opacity: 0.86;
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.5);
+  pointer-events: none;
+}
+
+.planned-box summary {
+  cursor: pointer;
+  font-weight: 650;
+  margin-bottom: 8px;
+}
+
+.planned-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 300px) 1fr;
+  gap: 14px;
+  align-items: start;
+}
+
+canvas.opmap.planned {
+  width: 100%;
+  height: 200px;
+  aspect-ratio: auto;
+}
+
+@media (max-width: 820px) {
+  .plan-grid,
+  .planned-grid {
+    grid-template-columns: 1fr;
+  }
+}

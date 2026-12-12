@@ -15,12 +15,12 @@ import { CampaignStore, rankFor } from './game/campaign';
 import { MissionSession, missionColliders } from './game/mission';
 import { Radio, type RadioLine } from './game/radio';
 import { buildMissions } from './game/missions';
-import type { Assist, DroneLoss, MissionDef, OpsMarker } from './game/missionTypes';
+import type { Assist, DroneLoss, MissionDef, MissionResult, OpsMarker } from './game/missionTypes';
 import { loadSettings, safeStorage, saveSettings, type Settings } from './game/settings';
 import { TutorialCoach, type CoachState } from './game/tutorial';
 import { RunRecorder } from './telemetry/recorder';
 import { refly } from './telemetry/refly';
-import { blankStateSample, encodeRun, runSeconds, sampleState, sampleSticks, type Run, type RunKind } from './telemetry/run';
+import { blankStateSample, encodeRun, FLAG_ARMED, runSeconds, sampleState, sampleSticks, type Run, type RunKind } from './telemetry/run';
 import { BACKEND } from './telemetry/config';
 import { browserCompress, browserFamily, makeQueue, NoSuchBoard, pilotName, Uploader, type RunEnding } from './telemetry/upload';
 import { enterAs } from './telemetry/gate';
@@ -45,6 +45,8 @@ import { addLayoutColliders, LESSONS, lessonById, nextLesson, ProgressStore, Ses
 import type { LessonDef, Vec3 } from './training/types';
 import { Hud, MAX_MARKERS, type HudFrame } from './ui/hud';
 import { drawMissionMap } from './ui/missionMap';
+import { drawRoute, PlanScreen } from './ui/planScreen';
+import { cleanPlan, craftOf, planDef, planRecord, planStats, STOCK_CRAFT, type Craft, type FlightPlan, type PlanRecord, type PlanStats } from './game/plan';
 import {
   briefingScreen,
   checklistScreen,
@@ -132,7 +134,19 @@ function hoverThrottle(p: QuadParams): number {
   return Math.max(0.05, Math.min(0.9, (command - p.idle) / (1 - p.idle)));
 }
 
-type State = 'menu' | 'ops' | 'school' | 'info' | 'briefing' | 'mbrief' | 'free' | 'flying' | 'paused' | 'debrief' | 'mdebrief' | 'settings' | 'setup' | 'checklist' | 'replay' | 'pilot' | 'leaderboard' | 'workshop' | 'gate';
+type State = 'plan' | 'menu' | 'ops' | 'school' | 'info' | 'briefing' | 'mbrief' | 'free' | 'flying' | 'paused' | 'debrief' | 'mdebrief' | 'settings' | 'setup' | 'checklist' | 'replay' | 'pilot' | 'leaderboard' | 'workshop' | 'gate';
+
+/** Where the pilot's plans are kept, by operation. */
+const PLANS_KEY = 'sticktime.plans.v1';
+
+function loadPlans(store: { getItem(k: string): string | null }): Record<string, Partial<FlightPlan>> {
+  try {
+    const v = JSON.parse(store.getItem(PLANS_KEY) ?? '{}') as unknown;
+    return v && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, Partial<FlightPlan>>) : {};
+  } catch {
+    return {};
+  }
+}
 
 const LOSS_TEXT: Record<DroneLoss, string> = {
   crash: 'Drone lost',
@@ -208,6 +222,12 @@ class Game {
   private radio: Radio | null = null;
   private radioProgress = 0;
   private launched = false;
+  /** The pilot's plans, by operation; the plan of the operation being flown, what it was costed at, and how long a sentry has in fact seen the drone. */
+  private plans: Record<string, Partial<FlightPlan>> = loadPlans(this.store);
+  private plan: FlightPlan | null = null;
+  private plannedStats: PlanStats | null = null;
+  private planScreen: PlanScreen | null = null;
+  private seenSeconds = 0;
   private readonly world = new World();
   private readonly scenery = buildScenery(this.world);
   private readonly missions = buildMissions(this.scenery);
@@ -443,6 +463,10 @@ class Game {
 
   private setScreen(el: HTMLElement | null): void {
     if (this.screen) this.screen.remove();
+    if (this.planScreen && el !== this.planScreen.root) {
+      this.planScreen.dispose();
+      this.planScreen = null;
+    }
     this.screen = el;
     this.setupScreen = null;
     if (el) {
@@ -607,11 +631,117 @@ class Game {
             saveSettings(this.store, this.settings);
           },
           workshop: this.study ? null : () => this.showWorkshop(),
+          plan: def.tutorial ? null : () => this.showPlan(def),
         },
         // The guided first flight is flown on the reference drone, so there is nothing to choose.
         def.tutorial ? null : this.aircraftLine(def),
       ),
     );
+  }
+
+  // ----- the plan
+
+  private planFor(def: MissionDef): FlightPlan {
+    return cleanPlan(def, this.plans[def.id]);
+  }
+
+  private keepPlan(def: MissionDef, plan: FlightPlan): void {
+    this.plans[def.id] = plan;
+    try {
+      this.store.setItem(PLANS_KEY, JSON.stringify(this.plans));
+    } catch {
+      // No storage: the plan lasts as long as the page.
+    }
+  }
+
+  /** What a route is costed for: the build from the workshop, or the reference five-inch. */
+  private planCraft(def: MissionDef): { craft: Craft; name: string } {
+    if (def.tutorial) return { craft: STOCK_CRAFT, name: 'Reference five-inch' };
+    const b = this.flightBuild();
+    return { craft: craftOf(bench(b).sheet), name: this.aircraftLine(def).name };
+  }
+
+  /** Put an operation's solid things in the world: its parked targets, towers and masts, on top of the scenery. */
+  private missionWorld(def: MissionDef): void {
+    this.world.clearColliders();
+    addSceneryColliders(this.world, this.scenery);
+    const solid = missionColliders(def, this.world);
+    for (const b of solid.boxes) this.world.addBox(b);
+    for (const c of solid.capsules) this.world.addCapsule(c);
+  }
+
+  private showPlan(def: MissionDef): void {
+    this.endFlight();
+    this.state = 'plan';
+    this.missionDef = def;
+    // The figures use the mission's own line of sight, so the world must hold what the mission would put in it.
+    this.missionWorld(def);
+    const { craft, name } = this.planCraft(def);
+    const screen = new PlanScreen({
+      def,
+      label: missionLabel(this.missions, def, true),
+      plan: this.planFor(def),
+      craft,
+      craftName: name,
+      draw: (canvas, d, opts) => drawMissionMap(canvas, this.scenery, this.world, d, opts),
+      stats: (plan) => planStats(def, plan, this.world, craft),
+      changed: (plan) => this.keepPlan(def, plan),
+      launch: (plan) => {
+        this.keepPlan(def, plan);
+        this.startMission(def);
+      },
+      back: () => this.showMissionBriefing(def),
+    });
+    this.setScreen(screen.root);
+    this.planScreen = screen;
+  }
+
+  /** For the debrief: the route that was planned against the one that was flown. */
+  private plannedPanel(def: MissionDef, result: MissionResult): { draw(canvas: HTMLCanvasElement): void; rows: [string, string, string][] } | null {
+    const plan = this.plan;
+    const stats = this.plannedStats;
+    const run = this.recorder?.snapshot();
+    if (!plan || !stats || !run || plan.waypoints.length === 0) return null;
+    const flown = planDef(def, plan);
+    // The track over the ground, broken wherever a fresh drone was put down.
+    const st = run.state;
+    const legs: [number, number][][] = [];
+    let leg: [number, number][] = [];
+    let length = 0;
+    for (let i = 0; i < st.count; i++) {
+      const x = st.pos[i * 3]!;
+      const z = st.pos[i * 3 + 2]!;
+      const last = leg[leg.length - 1];
+      if (last && Math.hypot(x - last[0], z - last[1]) > 25) {
+        legs.push(leg);
+        leg = [];
+      } else if (last && st.flags[i]! & FLAG_ARMED) length += Math.hypot(x - last[0], z - last[1]);
+      leg.push([x, z]);
+    }
+    legs.push(leg);
+    const mins = (sec: number): string => `${Math.floor(sec / 60)}:${String(Math.round(sec) % 60).padStart(2, '0')}`;
+    const rows: [string, string, string][] = [
+      ['Distance', `${Math.round(stats.length)} m`, `${Math.round(length)} m`],
+      ['Time', mins(stats.seconds), mins(result.time)],
+    ];
+    if (flown.lookouts.length > 0) rows.push(['In view of a sentry', `${Math.round(stats.seenSeconds.reduce((a, b) => a + b, 0))} s`, `${Math.round(this.seenSeconds)} s`]);
+    return {
+      rows,
+      draw: (canvas) => {
+        const v = drawMissionMap(canvas, this.scenery, this.world, flown, { noRoute: true, plain: true });
+        if (!v) return;
+        drawRoute(v, flown.launch, plan, null, false);
+        const g = v.g;
+        g.strokeStyle = '#ff6a00';
+        g.lineWidth = 2;
+        g.lineJoin = 'round';
+        for (const l of legs) {
+          g.beginPath();
+          l.forEach(([x, z], i) => (i === 0 ? g.moveTo(v.toX(x), v.toY(z)) : g.lineTo(v.toX(x), v.toY(z))));
+          g.stroke();
+        }
+      },
+    };
   }
 
   private showMissionDebrief(): void {
@@ -644,6 +774,7 @@ class Game {
         this.recordedLine(),
         this.awardPanel(),
         this.lastWord(),
+        this.plannedPanel(def, m.result),
       ),
     );
   }
@@ -671,8 +802,9 @@ class Game {
         battery: quad.battery.infinite ? 1 : quad.battery.soc,
         progress: this.radioProgress,
         flying: quad.armed && !quad.crashed && !mission.awaitingRespawn && !mission.rescuing,
-        bingo: 0,
+        bingo: this.plan?.bingo ?? 0,
       });
+      if (mission.ops.seen) this.seenSeconds += dt;
     }
     const now = radio.step(dt);
     this.hud.setRadio(now);
@@ -1201,7 +1333,7 @@ class Game {
     drain: boolean;
     spawn: { x: number; y: number; z: number; heading: number };
     /** What is being flown, for the recording. */
-    run: { kind: RunKind; task: string | null; assist: string | null };
+    run: { kind: RunKind; task: string | null; assist: string | null; plan?: PlanRecord };
   }): void {
     const build = typeof o.quad === 'string' ? null : o.quad;
     const key = build ? build.code : QUAD_PRESETS[o.quad as string] ? (o.quad as string) : 'freestyle5';
@@ -1245,6 +1377,7 @@ class Game {
       assist: o.run.assist,
       quad: key,
       ...(this.study ? { study: this.study } : {}),
+      ...(o.run.plan ? { plan: o.run.plan } : {}),
       // The build's own numbers go with the recording, so it re-flies exactly whatever the catalogue says later.
       ...(build
         ? { build: { airframe: build.airframe, parts: { ...build.parts }, finish: build.finish, catalogue: CATALOGUE_VERSION, params: JSON.parse(JSON.stringify(build.params)) as QuadParams, link: { ...build.link }, features: { ...build.features } } }
@@ -1307,19 +1440,18 @@ class Game {
     this.session = null;
     this.lessonRates = false;
     this.missionDef = def;
-    this.world.clearColliders();
-    addSceneryColliders(this.world, this.scenery);
     // Parked targets, sentry towers and jammer masts are solid.
-    const solid = missionColliders(def, this.world);
-    for (const b of solid.boxes) this.world.addBox(b);
-    for (const c of solid.capsules) this.world.addCapsule(c);
+    this.missionWorld(def);
+    // The pilot's plan: it may launch the operation from another pad. (The guided first flight has none.)
+    const plan = def.tutorial ? null : this.planFor(def);
+    const planned = planDef(def, plan);
     // The tutorial is written for the Easy assist.
     const assist: Assist = def.tutorial ? 'easy' : this.settings.opsAssist;
     // The guided first flight is on the reference five-inch; every other operation is flown on the build from the workshop.
     const build = def.tutorial ? null : this.flightBuild();
     // A stronger link holds its picture a little closer to a jammer (a rule of this game; none is immune).
     const jam = build ? build.link.jamScale : 1;
-    const flown = jam === 1 ? def : { ...def, jammers: def.jammers.map((j) => ({ ...j, radius: j.radius * jam })) };
+    const flown = jam === 1 ? planned : { ...planned, jammers: planned.jammers.map((j) => ({ ...j, radius: j.radius * jam })) };
     // A GPS can fly the drone back out of a jammer, on the assist that can be flown by its own sticks.
     const rescue = build !== null && build.features.rescue && assist === 'easy';
     const mission = new MissionSession(flown, this.world, { cameraTilt: this.settings.cameraTilt, assist, tagRange: build?.features.tagRange, hook: build?.features.hook, rescue, voices: true });
@@ -1329,6 +1461,16 @@ class Game {
     this.radio.quiet = def.tutorial === true;
     this.radioProgress = 0;
     this.launched = false;
+    this.plan = plan;
+    this.plannedStats = plan ? planStats(def, plan, this.world, this.planCraft(def).craft) : null;
+    this.seenSeconds = 0;
+    if (plan) {
+      // The small map in the corner: the operation, with the pilot's route on it, drawn once.
+      const mini = document.createElement('canvas');
+      const mv = drawMissionMap(mini, this.scenery, this.world, planned, { noRoute: true, plain: true, size: [164, 164] });
+      if (mv) drawRoute(mv, planned.launch, plan, null, false);
+      this.hud.setMap(mv ? mini : null, mv);
+    } else this.hud.setMap(null, null);
     this.view.setLayout(mission.layout, true);
     this.view.setMission(mission);
     if (def.sky && def.sky !== this.appliedSky) {
@@ -1341,7 +1483,7 @@ class Game {
     this.shake = 0;
     this.coach = def.tutorial ? new TutorialCoach() : null;
     this.configureFlight({
-      run: { kind: 'operation', task: def.id, assist },
+      run: { kind: 'operation', task: def.id, assist, ...(plan ? { plan: planRecord(def, plan) } : {}) },
       quad: build ?? def.quad ?? 'freestyle5',
       mode: assist === 'angle' ? 'angle' : 'acro',
       trainer: assist === 'limit' ? 55 : 0,
@@ -1361,6 +1503,8 @@ class Game {
     this.hud.setCoach(null);
     this.radio = null;
     this.hud.setRadio(null);
+    this.hud.setMap(null, null);
+    this.plan = null;
     if (!this.mission) return;
     this.mission = null;
     this.view.setMission(null);
@@ -1490,6 +1634,12 @@ class Game {
         break;
       // Esc goes back one level: a briefing or debrief to its list, a list to the title.
       case 'mbrief':
+        if (esc) this.showOperations();
+        else if (p && this.missionDef && !this.missionDef.tutorial) this.showPlan(this.missionDef);
+        break;
+      case 'plan':
+        if (esc && this.missionDef) this.showMissionBriefing(this.missionDef);
+        break;
       case 'mdebrief':
         if (esc) this.showOperations();
         break;
@@ -2099,6 +2249,11 @@ class Game {
     hf.toast = mission ? (this.toast ?? mission.hud.message) : sm ? sm : this.toast;
     this.hud.update(hf);
     this.hud.updateOps(mission && !mission.result ? mission.ops : null);
+    if (mission) {
+      // Which way the nose points over the ground, for the arrow on the small map.
+      const q = this.quad.quat;
+      this.hud.updateMap(this.quad.pos.x, this.quad.pos.z, Math.atan2(2 * (q.x * q.z + q.w * q.y), 1 - 2 * (q.x * q.x + q.y * q.y)));
+    }
     this.updateCoach(inp);
 
     if (mission) {
@@ -2326,6 +2481,21 @@ class Game {
   get debugReplay(): unknown {
     const r = this.replay;
     return r ? { time: r.time, playing: r.playing, speed: r.speed, view: r.view, duration: runSeconds(r.run), x: this.replaySample.x, y: this.replaySample.y, z: this.replaySample.z } : null;
+  }
+
+  /** Open the plan screen of an operation. */
+  debugPlan(id: string): void {
+    const def = this.missions.find((m) => m.id === id);
+    if (def) this.showPlan(def);
+  }
+
+  /** The plan as it stands (on the plan screen, or of the operation being flown) and what it costs. */
+  get debugPlanState(): unknown {
+    const def = this.missionDef;
+    const plan = this.planScreen?.current ?? this.plan;
+    if (!def || !plan) return null;
+    const s = this.planScreen ? planStats(def, plan, this.world, this.planCraft(def).craft) : this.plannedStats;
+    return { plan, launch: planDef(def, plan).launch, stats: s ? { length: s.length, seconds: s.seconds, battery: s.battery, seen: s.seenSeconds, exposure: s.exposure, shotAt: s.shotAt, blocked: s.blockedMetres, jammed: s.jammedSeconds } : null, seenSeconds: this.seenSeconds };
   }
 
   /** Everything said on the radio in this operation so far. */

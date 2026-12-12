@@ -52,6 +52,8 @@ export interface MapOptions {
   include?: [number, number][];
   /** Size to draw at when the canvas has none of its own yet. */
   size?: [number, number];
+  /** Leave the words, the scale bar and the north arrow off: for a map too small to read them on. */
+  plain?: boolean;
 }
 
 export function drawMissionMap(canvas: HTMLCanvasElement, scenery: Scenery, world: World, def: MissionDef, opts: MapOptions = {}): MapView | null {
@@ -162,7 +164,9 @@ export function drawMissionMap(canvas: HTMLCanvasElement, scenery: Scenery, worl
     g.restore();
   }
 
+  const plain = opts.plain === true;
   const label = (text: string, x: number, y: number, color: string): void => {
+    if (plain) return;
     g.font = '600 11px ui-monospace, Menlo, Consolas, monospace';
     g.textBaseline = 'middle';
     g.lineWidth = 3;
@@ -294,20 +298,22 @@ export function drawMissionMap(canvas: HTMLCanvasElement, scenery: Scenery, worl
   label('LAUNCH', X(def.launch.x) + 10, Y(def.launch.z) + 10, COLORS.launch);
 
   // Scale bar and north.
-  const bar = [50, 100, 200, 500].find((m) => m * k > 46) ?? 500;
-  g.fillStyle = COLORS.text;
-  g.fillRect(12, cssH - 14, bar * k, 2);
-  g.fillRect(12, cssH - 18, 1.5, 6);
-  g.fillRect(12 + bar * k - 1.5, cssH - 18, 1.5, 6);
-  label(`${bar} m`, 16 + bar * k, cssH - 13, COLORS.text);
-  label('N', cssW - 20, 14, COLORS.text);
-  g.fillStyle = COLORS.text;
-  g.beginPath();
-  g.moveTo(cssW - 16, 22);
-  g.lineTo(cssW - 11, 35);
-  g.lineTo(cssW - 21, 35);
-  g.closePath();
-  g.fill();
+  if (!plain) {
+    const bar = [50, 100, 200, 500].find((m) => m * k > 46) ?? 500;
+    g.fillStyle = COLORS.text;
+    g.fillRect(12, cssH - 14, bar * k, 2);
+    g.fillRect(12, cssH - 18, 1.5, 6);
+    g.fillRect(12 + bar * k - 1.5, cssH - 18, 1.5, 6);
+    label(`${bar} m`, 16 + bar * k, cssH - 13, COLORS.text);
+    label('N', cssW - 20, 14, COLORS.text);
+    g.fillStyle = COLORS.text;
+    g.beginPath();
+    g.moveTo(cssW - 16, 22);
+    g.lineTo(cssW - 11, 35);
+    g.lineTo(cssW - 21, 35);
+    g.closePath();
+    g.fill();
+  }
 
   // What the briefing is talking about, ringed.
   const ring = (x: number, z: number, r = 13): void => {

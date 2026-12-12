@@ -730,7 +730,11 @@ export function missionDebriefScreen(
   earned: HTMLElement | null = null,
   /** The last word on the radio, if anybody had one. */
   said: RadioLine | null = null,
+  /** The route that was planned against the one that was flown: a map to draw, and the two sets of figures. */
+  planned: { draw(canvas: HTMLCanvasElement): void; rows: [string, string, string][] } | null = null,
 ): HTMLElement {
+  const planMap = planned ? h('canvas', { class: 'opmap planned', 'aria-label': 'The route planned and the route flown' }) : null;
+  if (planned && planMap) requestAnimationFrame(() => planMap.isConnected && planned.draw(planMap));
   const rank = rankFor(totalScore);
   const promoted = rank.name !== rankBefore;
   const rows = r.breakdown.map((line) => h('tr', null, h('td', null, line.label), h('td', { class: 'num' }, line.points > 0 ? `+${line.points}` : String(line.points))));
@@ -768,6 +772,25 @@ export function missionDebriefScreen(
         ? h('p', { class: 'note plain' }, `Two stars at ${def.stars[0]} points, three at ${def.stars[1]}. Lose fewer drones, beat ${def.parTime} seconds, stay unseen, or fly with less assist.`)
         : null,
       promoted ? h('div', { class: 'note' }, h('b', null, 'Promoted. '), `You are now ${rank.name}.`) : rankCard(totalScore),
+      planned && planMap
+        ? h(
+            'details',
+            { class: 'planned-box', open: true },
+            h('summary', null, 'The plan, and the flight'),
+            h(
+              'div',
+              { class: 'planned-grid' },
+              planMap,
+              h(
+                'table',
+                { class: 'breakdown' },
+                h('thead', null, h('tr', null, h('th', null, ''), h('th', { class: 'num' }, 'Planned'), h('th', { class: 'num' }, 'Flown'))),
+                h('tbody', null, ...planned.rows.map(([k, a, b]) => h('tr', null, h('td', null, k), h('td', { class: 'num' }, a), h('td', { class: 'num' }, b)))),
+              ),
+            ),
+            h('div', { class: 'legend' }, h('span', { class: 'lg clear dashed' }, 'Planned'), h('span', { class: 'lg route' }, 'Flown')),
+          )
+        : null,
       earned,
       recorded ? h('p', { class: 'label' }, recorded) : null,
       h(

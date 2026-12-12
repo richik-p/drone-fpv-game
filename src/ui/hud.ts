@@ -11,6 +11,7 @@ import type { SessionHud } from '../training/types';
 import './coach.css';
 import type { CoachView } from '../game/tutorial';
 import { clock, h, lapClock, TextCell } from './dom';
+import type { MapView } from './missionMap';
 
 export interface HudFrame {
   fpv: boolean;
@@ -94,6 +95,10 @@ export class Hud {
   private readonly meterLabel: TextCell;
   private readonly link: TextCell;
   private lastExposure = -1;
+  private readonly mini: HTMLCanvasElement;
+  private miniBase: HTMLCanvasElement | null = null;
+  private miniView: MapView | null = null;
+  private miniTick = 0;
   private readonly radio: HTMLElement;
   private readonly radioWho: TextCell;
   private readonly radioText: TextCell;
@@ -134,6 +139,8 @@ export class Hud {
       this.taskLap.el,
     );
 
+    this.mini = h('canvas', { class: 'minimap', 'aria-hidden': 'true' });
+    this.mini.hidden = true;
     this.radioWho = new TextCell(h('span', { class: 'voice' }));
     this.radioText = new TextCell(h('span'));
     this.radio = h('div', { class: 'radio', role: 'status', 'aria-live': 'polite' }, this.radioWho.el, this.radioText.el);
@@ -193,6 +200,7 @@ export class Hud {
       this.task,
       this.coach,
       this.toast,
+      this.mini,
       this.radio,
       this.sticks,
       this.hint,
@@ -206,6 +214,54 @@ export class Hud {
 
   show(on: boolean): void {
     this.el.hidden = !on;
+  }
+
+  /**
+   * The small map of an operation: a picture of it drawn once (with the
+   * pilot's route on it), and how that picture relates to the world. Null to
+   * take it away.
+   */
+  setMap(base: HTMLCanvasElement | null, view: MapView | null): void {
+    this.miniBase = base;
+    this.miniView = view;
+    this.mini.hidden = !base || !view;
+    if (base && view) {
+      this.mini.width = base.width;
+      this.mini.height = base.height;
+      this.mini.style.width = `${view.width}px`;
+      this.mini.style.height = `${view.height}px`;
+      this.miniTick = 0;
+    }
+  }
+
+  /** Where the drone is on the small map, and which way it points (heading: 0 faces -Z, turning left positive). */
+  updateMap(x: number, z: number, heading: number): void {
+    const base = this.miniBase;
+    const view = this.miniView;
+    if (!base || !view) return;
+    // Ten times a second is plenty for a map this size.
+    if (this.miniTick++ % 6 !== 0) return;
+    const g = this.mini.getContext('2d');
+    if (!g) return;
+    g.setTransform(1, 0, 0, 1, 0, 0);
+    g.drawImage(base, 0, 0);
+    const dpr = base.width / view.width;
+    g.setTransform(dpr, 0, 0, dpr, 0, 0);
+    const px = Math.max(5, Math.min(view.width - 5, view.toX(x)));
+    const py = Math.max(5, Math.min(view.height - 5, view.toY(z)));
+    g.translate(px, py);
+    g.rotate(-heading);
+    g.fillStyle = '#ff6a00';
+    g.strokeStyle = '#0b1218';
+    g.lineWidth = 1.5;
+    g.beginPath();
+    g.moveTo(0, -8);
+    g.lineTo(5.5, 6);
+    g.lineTo(0, 3);
+    g.lineTo(-5.5, 6);
+    g.closePath();
+    g.fill();
+    g.stroke();
   }
 
   /** What is on the radio, or null for silence. */

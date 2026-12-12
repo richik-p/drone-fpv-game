@@ -146,6 +146,10 @@ export interface MissionDef {
   /** The operation's own radio lines; the general ones fill in for the rest. */
   radio?: RadioScript;
   launch: { x: number; z: number; heading: number };
+  /** What the launch point is called on the plan screen. */
+  launchName?: string;
+  /** Other places the pilot may choose to launch from. The return stage, a fresh drone and the GPS all follow the choice. */
+  launches?: { name: string; x: number; z: number; heading: number }[];
   /** Drones available, including the first. Losing one puts a fresh one on the launch pad. */
   drones: number;
   /** Seconds before the mission is called off. */
