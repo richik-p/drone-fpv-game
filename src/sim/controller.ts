@@ -218,6 +218,14 @@ export class FlightController {
 
   /** Smoothed rate setpoints (deg/s), exposed for OSD / analytics. */
   readonly setpoint = { roll: 0, pitch: 0, yaw: 0 };
+  /**
+   * The rate asked of the inner loop this step, before smoothing (deg/s, pilot
+   * axes): from the sticks in rate mode, from the levelling in the assists.
+   * Read by the export, which writes it as the command a learned policy would give.
+   */
+  readonly request = { roll: 0, pitch: 0, yaw: 0 };
+  /** The collective throttle asked for this step, before smoothing, 0..1. */
+  throttleRequest = 0;
   /** Last motor commands 0..1. */
   readonly motorOut = new Float64Array(4);
   /** True while any motor command is pinned at a limit. */
@@ -308,8 +316,30 @@ export class FlightController {
     this.driftF = 0;
     this.driftR = 0;
     this.throttleOut = 0;
+    this.throttleRequest = 0;
     this.motorOut.fill(0);
     this.setpoint.roll = this.setpoint.pitch = this.setpoint.yaw = 0;
+    this.request.roll = this.request.pitch = this.request.yaw = 0;
+  }
+
+  /**
+   * The numbers of the inner loop, for whoever builds this aircraft in another
+   * simulator: the gains (pilot axes: roll, pitch, yaw), what each motor adds
+   * for a unit of each, and the corner frequencies of its filters.
+   */
+  tuning(): { gains: { kp: number; ki: number; kd: number; kff: number; limit: number }[]; mix: { roll: number[]; pitch: number[]; yaw: number[] }; airmodeStart: number; dHz: number; relaxHz: number; ffHz: number; relaxThresholdDeg: number; iLimitShare: number; smoothingHz: number; pt3: number } {
+    return {
+      gains: this.gains.map((g) => ({ ...g })),
+      mix: { roll: [...this.mixRoll], pitch: [...this.mixPitch], yaw: [...this.mixYaw] },
+      airmodeStart: AIRMODE_START,
+      dHz: D_HZ,
+      relaxHz: RELAX_HZ,
+      ffHz: FF_HZ,
+      relaxThresholdDeg: RELAX_THRESHOLD_DEG,
+      iLimitShare: I_LIMIT_SHARE,
+      smoothingHz: this.smoothingCutoff,
+      pt3: PT3_CORRECTION,
+    };
   }
 
   /**
@@ -486,8 +516,10 @@ export class FlightController {
     if (cfg.altHold && vert) {
       thr = this.holdHeight(dt, sticks.throttle, vert);
       this.throttleFilt = thr;
+      this.throttleRequest = thr;
     } else {
       const throttle = this.throttleCurve(sticks.throttle);
+      this.throttleRequest = throttle;
       // Light throttle smoothing, equivalent to RC smoothing on the throttle channel.
       const kThr = 1 - Math.exp(-dt * 2 * Math.PI * cutoff);
       this.throttleFilt += (throttle - this.throttleFilt) * kThr;
@@ -500,15 +532,18 @@ export class FlightController {
     // airmode_start_throttle_percent = 25 (2025.12 CLI reference).
     if (!this.airmodeActive && thr > AIRMODE_START) this.airmodeActive = true;
 
+    this.request.roll = spRoll;
+    this.request.pitch = spPitch;
+    this.request.yaw = spYaw;
     const sps = [spRoll * DEG, spPitch * DEG, spYaw * DEG];
     const u = [0, 0, 0];
     // Three cascaded first-order stages; each stage's corner is raised so the
     // cascade's -3 dB point lands on `cutoff` (1 / sqrt(2^(1/3) - 1) = 1.961).
     const kSmooth = 1 - Math.exp(-dt * 2 * Math.PI * cutoff * PT3_CORRECTION);
-    const kD = 1 - Math.exp(-dt * 2 * Math.PI * 110);
-    const kRelax = 1 - Math.exp(-dt * 2 * Math.PI * 15);
-    const kFf = 1 - Math.exp(-dt * 2 * Math.PI * 60);
-    const relaxThreshold = 40 * DEG;
+    const kD = 1 - Math.exp(-dt * 2 * Math.PI * D_HZ);
+    const kRelax = 1 - Math.exp(-dt * 2 * Math.PI * RELAX_HZ);
+    const kFf = 1 - Math.exp(-dt * 2 * Math.PI * FF_HZ);
+    const relaxThreshold = RELAX_THRESHOLD_DEG * DEG;
 
     for (let k = 0; k < 3; k++) {
       const a = this.axes[k]!;
@@ -532,7 +567,7 @@ export class FlightController {
       const relax = Math.max(0, 1 - spHp / relaxThreshold);
       if (this.airmodeActive) {
         a.i += err * g.ki * dt * relax;
-        const iLim = g.limit * 0.35;
+        const iLim = g.limit * I_LIMIT_SHARE;
         if (a.i > iLim) a.i = iLim;
         else if (a.i < -iLim) a.i = -iLim;
       } else {
@@ -599,6 +634,12 @@ export class FlightController {
 }
 
 const MIX_SCRATCH: number[] = [0, 0, 0, 0];
+/** Corner frequencies of the D-term, I-term-relax and feedforward filters (Hz); the setpoint movement that stops the I term (deg/s); the I term's share of an axis's limit. */
+const D_HZ = 110;
+const RELAX_HZ = 15;
+const FF_HZ = 60;
+const RELAX_THRESHOLD_DEG = 40;
+const I_LIMIT_SHARE = 0.35;
 const PT3_CORRECTION = 1 / Math.sqrt(Math.cbrt(2) - 1);
 const SMOOTHING_FLOOR_HZ = 30;
 /** Betaflight airmode_start_throttle_percent default (2025.12 CLI reference). */

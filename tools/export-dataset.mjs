@@ -9,6 +9,10 @@
 //                                        thrust per rotor, accelerations, angles and current, made by flying
 //                                        each recording again
 //   npm run export -- --full --full-rate 1000   the same at every tick of the physics (1000, 500, 250, 200, 125, 100 or 50)
+//   npm run export -- --learn            also write a `learn` folder for training control policies: tables in
+//                                        robotics axes with the command as thrust and body rates, the aircraft as
+//                                        numbers another simulator can be set up with, and each task's geometry
+//   npm run export -- --learn --learn-rate 1000   the same at every tick (default 100 rows a second)
 //
 // It needs the project's SECRET key, which can read everything and must never be
 // committed or put in the game. Give it in one of two ways:
@@ -22,11 +26,12 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createServer } from 'vite';
+import { learnWriter } from './learn-writer.mjs';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 
 function parseArgs(argv) {
-  const out = { out: 'dataset', refly: true, includeTest: false, full: 0 };
+  const out = { out: 'dataset', refly: true, includeTest: false, full: 0, learn: 0 };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     const next = () => {
@@ -44,6 +49,8 @@ function parseArgs(argv) {
     else if (a === '--no-refly') out.refly = false;
     else if (a === '--full') out.full = out.full || 250;
     else if (a === '--full-rate') out.full = Number(next());
+    else if (a === '--learn') out.learn = out.learn || 100;
+    else if (a === '--learn-rate') out.learn = Number(next());
     else if (a === '--include-test') out.includeTest = true;
     else if (a === '--help' || a === '-h') out.help = true;
     else throw new Error(`unknown option ${a}`);
@@ -162,13 +169,21 @@ export async function main(argv) {
       mkdirSync(join(out, 'flights_full'), { recursive: true });
     }
 
+    let learnOut = null;
+    if (args.learn) {
+      const learn = await server.ssrLoadModule('/src/telemetry/learn.ts');
+      const rf = await server.ssrLoadModule('/src/telemetry/refly.ts');
+      learnOut = learnWriter(out, { learn, ds, rf }, arena, args.learn);
+    }
+
     const index = [];
     let bytes = 0;
     let bytesFull = 0;
     const started = Date.now();
     for (let i = 0; i < rows.length; i++) {
       const row = rows[i];
-      const flight = await ds.exportFlight(row, attempt.get(row.id) ?? 1, src, fetch, arena, build, args.refly, args.full);
+      const more = learnOut ? (run, def, ix) => learnOut.add(run, def, ix) : undefined;
+      const flight = await ds.exportFlight(row, attempt.get(row.id) ?? 1, src, fetch, arena, build, args.refly, args.full, more);
       if (flight.file) {
         writeFileSync(join(out, flight.index.file), flight.file);
         bytes += flight.file.byteLength;
@@ -185,7 +200,7 @@ export async function main(argv) {
     writeFileSync(join(out, 'index.csv'), ds.indexCsv(index));
     writeFileSync(join(out, 'columns.json'), `${JSON.stringify(ds.COLUMNS, null, 2)}\n`);
     if (args.full) writeFileSync(join(out, 'columns_full.json'), `${JSON.stringify(ds.FULL_COLUMNS, null, 2)}\n`);
-    writeFileSync(join(out, 'README.md'), ds.dataSheet(index, build, new Date().toISOString().slice(0, 10), filter, args.full));
+    writeFileSync(join(out, 'README.md'), ds.dataSheet(index, build, new Date().toISOString().slice(0, 10), filter, args.full, args.learn));
 
     const kept = index.filter((r) => r.file);
     const count = (list, f) => list.filter(f).length;
@@ -196,6 +211,11 @@ export async function main(argv) {
       const withFull = index.filter((r) => r.file_full);
       const sizeFull = bytesFull < 1e6 ? `${Math.round(bytesFull / 1e3)} kB` : `${(bytesFull / 1e6).toFixed(1)} MB`;
       console.log(`  ${withFull.length} of them also have a full-rate table at ${args.full} rows a second (${sizeFull}); the others did not fly again closely enough to be recomputed`);
+    }
+    if (learnOut) {
+      const l = learnOut.finish(new Date().toISOString().slice(0, 10), build);
+      const sizeLearn = l.bytes < 1e6 ? `${Math.round(l.bytes / 1e3)} kB` : `${(l.bytes / 1e6).toFixed(1)} MB`;
+      console.log(`  learn/: ${l.flights} flights as learning tables at ${args.learn} rows a second (${sizeLearn}), in ${l.episodes} stretches of unbroken flight; ${l.aircraft} aircraft and ${l.tasks} tasks described. Read ${join(args.out, 'learn', 'README.md')}; python/README.md says what to do with them`);
     }
     console.log(`  ${new Set(kept.map((r) => r.pilot)).size} pilots; ${count(kept, (r) => r.completed)} completed, ${count(kept, (r) => !r.completed)} not`);
     if (args.refly) console.log(`  re-fly check: ${count(kept, (r) => r.refly === 'exact')} exact, ${count(kept, (r) => r.refly === 'close')} close, ${count(kept, (r) => r.refly === 'diverged')} diverged, ${count(kept, (r) => r.refly === 'skipped')} not flown`);

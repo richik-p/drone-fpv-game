@@ -29,6 +29,18 @@ export function runParams(h: Run['header']): QuadParams | undefined {
   return h.build?.params ?? QUAD_PRESETS[h.quad];
 }
 
+/**
+ * The ticks at which a fresh drone was put on the pad. The state stored for
+ * such a tick is of the fresh drone, but `refly` hands over the aircraft as it
+ * was at the end of the tick before, which is the one being replaced. Whoever
+ * compares the two, or writes a row, must leave these ticks alone.
+ */
+export function spawnTicks(run: Run): Set<number> {
+  const out = new Set<number>();
+  for (const e of run.events) if (e.type === 'spawn' && e.tick > 0) out.add(e.tick);
+  return out;
+}
+
 export function refly(run: Run, world: SimWorld, params: QuadParams, each?: (ticks: number, quad: Quad) => void): Quad {
   const h = run.header;
   const quad = new Quad(params, h.controller);

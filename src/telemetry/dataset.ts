@@ -23,7 +23,7 @@ import { TARGET_SHAPE, type MissionDef } from '../game/missionTypes';
 import { addSceneryColliders, buildScenery, type Scenery } from '../sim/map';
 import { World } from '../sim/world';
 import { addLayoutColliders, lessonById, Session } from '../training';
-import { refly, runParams } from './refly';
+import { refly, runParams, spawnTicks } from './refly';
 import { decodeRun, FLAG_ARMED, FLAG_CRASHED, FLAG_ON_GROUND, Q_QUAT, Q_RATE, Q_VEL, Q_VOLT, STATE_EVERY, TICK_RATE, type Run } from './run';
 import type { RunRow } from './upload';
 
@@ -170,8 +170,10 @@ export function checkRefly(run: Run, arena: Arena, thisBuild: string): ReflyChec
   if (!arena.prepare(run)) return { verdict: 'skipped', error: null, why: `this build has no task called ${h.task}` };
   const st = run.state;
   let worst = 0;
+  const swapped = spawnTicks(run);
   refly(run, arena.world, params, (ticks, q) => {
-    if (ticks % STATE_EVERY !== 0) return;
+    // (Not at the tick a fresh drone was put down: the stored sample is of the new one, this is still the old.)
+    if (ticks % STATE_EVERY !== 0 || swapped.has(ticks)) return;
     const i = ticks / STATE_EVERY;
     if (i >= st.count) return;
     const d = Math.hypot(st.pos[i * 3]! - q.pos.x, st.pos[i * 3 + 1]! - q.pos.y, st.pos[i * 3 + 2]! - q.pos.z);
@@ -520,8 +522,11 @@ export function fullFlightTable(run: Run, def: MissionDef | null, arena: Arena, 
   const window = step / TICK_RATE;
   const DEG = 180 / Math.PI;
 
+  const swapped = spawnTicks(run);
   refly(run, arena.world, params, (ticks, q) => {
-    if (ticks % STATE_EVERY === 0) {
+    // At the tick a fresh drone was put down the stored sample is of the new one and this is still the old: no comparison, and no row.
+    const swap = swapped.has(ticks);
+    if (ticks % STATE_EVERY === 0 && !swap) {
       const i = ticks / STATE_EVERY;
       if (i < st.count) {
         const d = Math.hypot(st.pos[i * 3]! - q.pos.x, st.pos[i * 3 + 1]! - q.pos.y, st.pos[i * 3 + 2]! - q.pos.z);
@@ -533,7 +538,7 @@ export function fullFlightTable(run: Run, def: MissionDef | null, arena: Arena, 
       spawn++;
       fresh = true;
     }
-    if (ticks % step !== 0) return;
+    if (ticks % step !== 0 || swap) return;
     const vx = q.vel.x;
     const vy = q.vel.y;
     const vz = q.vel.z;
@@ -713,6 +718,8 @@ export async function exportFlight(
   withRefly: boolean,
   /** Also make the full-rate table, at this many rows a second (see FULL_RATES). 0: do not. */
   fullRate = 0,
+  /** Called with the recording of every flight that has a table: for whoever writes more from it (the learning tables). */
+  more?: (run: Run, def: MissionDef | null, index: IndexRow) => void,
 ): Promise<ExportedFlight> {
   const index: IndexRow = {
     id: row.id,
@@ -808,6 +815,7 @@ export async function exportFlight(
       fileFull = npy(full);
     }
   }
+  more?.(run, def, index);
   return { index, file: npy(table), fileFull };
 }
 
@@ -826,7 +834,7 @@ export function attempts(rows: StoredRun[]): Map<string, number> {
 }
 
 /** The data sheet that goes with an export: what is in it, how to read it, what was left out. */
-export function dataSheet(rows: IndexRow[], thisBuild: string, when: string, filter: Filter, fullRate = 0): string {
+export function dataSheet(rows: IndexRow[], thisBuild: string, when: string, filter: Filter, fullRate = 0, learnRate = 0): string {
   const kept = rows.filter((r) => r.file);
   const left = rows.filter((r) => !r.file);
   const tally = (list: IndexRow[], key: (r: IndexRow) => string): string =>
@@ -867,6 +875,14 @@ Things to know before training on it:
 - **The goal** is where the task was sending the pilot: the next marker, the next landing circle, the pad when returning, the nearest thing still to be marked. It is NaN in lessons, in free flight, and for things that move.
 - Frames: world +X east, +Y up, +Z south. Heading 0 faces -Z. The quaternion turns body axes (+X right, +Y up, -Z forward) into world axes.
 
+${learnRate > 0 ? `## The learning tables
+
+This export was made with \`--learn\`: the folder \`learn/\` holds the same flights for someone training a
+control policy, at ${learnRate} rows a second. World east-north-up and body forward-left-up, the command as
+collective thrust and body rates, the aircraft as numbers another simulator can be set up with, and each
+task's geometry. \`learn/README.md\` describes it; \`python/README.md\` in the game's repository says how to
+fly these flights in MuJoCo. The same rows are left out there as here.
+` : ''}
 ## The full-rate tables
 
 Asked for with \`--full\`, \`flights_full/<id>.npy\` holds the same flight at ${fullRate > 0 ? fullRate : 250} rows a second with every quantity of the flight model: rotor speeds, thrust of each rotor, motor commands, specific force in body axes, angles, current. \`columns_full.json\` lists the columns.

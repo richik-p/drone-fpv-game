@@ -418,6 +418,28 @@ describe('checking a flight by flying it again', () => {
     expect(checkRefly(free, arena, BUILD).verdict).toBe('exact');
   });
 
+  it('is not fooled by a fresh drone put down on the very tick a sample is taken', () => {
+    // The autopilot flies First Light into the trees and is given fresh drones; the first of them lands on a sample tick.
+    const run = flyOperation(arena.world, arena.scenery, arena.mission('first-light')!, { id: '10000000-0000-4000-8000-000000000009', seconds: 200, game: BUILD });
+    const spawns = run.events.filter((e) => e.type === 'spawn' && e.tick > 0).map((e) => e.tick);
+    expect(spawns.some((t) => t % STATE_EVERY === 0), `fresh drones at ticks ${spawns.join(', ')}`).toBe(true);
+    const check = checkRefly(run, arena, BUILD);
+    expect(check.verdict).toBe('exact');
+    // And its full-rate table has no row made of the old drone under the new one's name.
+    const def = arena.mission('first-light')!;
+    const fcol = (name: string): number => FULL_COLUMNS.findIndex((c) => c.name === name);
+    const full = fullFlightTable(run, def, arena, 250)!;
+    expect(full.reflyError).toBeLessThan(0.002);
+    for (let r = 1; r < full.rows; r++) {
+      const a = (r - 1) * full.columns;
+      const b = r * full.columns;
+      if (full.data[b + fcol('episode')] !== full.data[a + fcol('episode')]) {
+        // The first row of a fresh drone: it is on its pad, not where the last one fell.
+        expect(Math.hypot(full.data[b + fcol('px')]! - def.launch.x, full.data[b + fcol('pz')]! - def.launch.z)).toBeLessThan(1);
+      }
+    }
+  });
+
   it('does not fly a flight that was marked inexact', () => {
     const c = checkRefly({ ...free, header: { ...free.header, inexact: true } }, arena, BUILD);
     expect(c).toMatchObject({ verdict: 'skipped', error: null });

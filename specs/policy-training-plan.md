@@ -1,9 +1,37 @@
 # Plan: the flights as training data for drone control policies
 
-Status: **plan only. Nothing here is built.**
+Status: **steps 1 to 3 are built, in MuJoCo; step 4 in part; the rest is plan.**
+Section 0 says what was built and where it departs from the plan below it.
 
 Asked by the owner on 2026-12-12: "can this data be integrated with physics
 sim so that the data is relevant to drone policy training?"
+
+## 0. As built (2026-12-12)
+
+The owner chose the simulator: "use mujoco or something lightweight".
+
+| Step | State |
+| --- | --- |
+| 1. An export made for learning | **Built.** `npm run export -- --learn`. Robotics axes, the command as thrust and body rates, the aircraft as a file, each task's geometry. Not built: a per-row goal for lessons (operations have one), and a registered Minari dataset; `python -m sticktime.pack` writes flat arrays in the D4RL layout |
+| 2. The flight model from Python | **Built another way.** Not a bridge to the game's TypeScript: the game's aircraft in MuJoCo, with a Gymnasium environment on it. Since the two agree to floating point (next row), the bridge would add nothing |
+| 3. The aircraft in a research simulator, and a number for the gap | **Built, in MuJoCo.** Seventeen reference flights, four aircraft, up to 38 m/s: the two simulators end within 0.00000002 m. A plain model without the aerodynamics is 2 to 5 cm off after a second near a hover and 10 to 15 m off after two seconds in a sprint |
+| 4. Relabelling, and the proof | **Relabelling built** (`python -m sticktime.track`): recorded paths followed on a changed aircraft to within about 9 cm. **The proof is not made**: no policy has been trained |
+| 5. The policy back in the game | Not started |
+| 6. A real aircraft | Not started. Needs hardware |
+
+Two things turned out differently from what the plan assumed:
+
+- **The goal was already in the tables for operations.** Section 1 said the
+  export did not say what the pilot was flying to. It did, for operations;
+  what was missing was the geometry, the goal for lessons, and the goal as
+  the drone sees it. The first and third are now written.
+- **Agreement was far closer than a "gap" figure suggests.** The plan expected
+  to tune and then publish what remained. Because MuJoCo was given the game's
+  own forces and uses the same integrator, nothing remained in free air. The
+  gap that is worth publishing is the other one: what a plain model misses.
+
+Everything measured so far is on flights flown by a script. The export of
+pilots' flights needs the owner's key; the commands are the same.
 
 ## Short answer
 
@@ -35,7 +63,7 @@ The flights are used in the four ways of section 3 instead.
 | Re-fly | A recording flies again tick for tick in this simulator (1 kHz) |
 | Export | `flights/*.npy` (32 columns, 50 Hz) and, with `--full`, `flights_full/*.npy` (50 columns, 250 Hz by default: rotor speeds, thrust per rotor, specific force, angles, current) |
 | Flight model | Rigid body, four motors with their own lag, propeller thrust falling with airspeed, drag, ground effect, prop wash, battery sag, wind. All of it estimated, none of it measured |
-| Not there | Where the gates, pads and obstacles were; what the pilot was trying to reach at each instant; commands in physical units; any sensor noise or delay; pictures |
+| Not there (when this was written) | Where the gates, pads and obstacles were; what the pilot was trying to reach in a lesson (for operations it was there); commands in physical units; any sensor noise or delay; pictures |
 | Never there | Strike stages (R-61). That does not change |
 
 The workshop adds something useful that most datasets lack: every flight

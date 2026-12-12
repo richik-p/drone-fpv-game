@@ -2,7 +2,7 @@
   "name": "sticktime-fpv",
   "private": true,
   "version": "0.1.0",
-  "description": "Sticktime \u2014 a browser FPV drone flight school built for real-world skill transfer",
+  "description": "Sticktime — a browser FPV drone flight school built for real-world skill transfer",
   "type": "module",
   "scripts": {
     "dev": "vite",
@@ -12,7 +12,9 @@
     "typecheck": "tsc --noEmit",
     "build:single": "npm run build && node tools/single-file.cjs",
     "export": "node tools/export-dataset.mjs",
-    "export:selftest": "node tools/export-selftest.mjs"
+    "export:selftest": "node tools/export-selftest.mjs",
+    "learn:demo": "node tools/learn-demo.mjs",
+    "learn:check": "node tools/learn-demo.mjs && python3 -m sticktime.parity dataset-demo/parity && python3 -m pytest python/tests -q"
   },
   "dependencies": {
     "three": "^0.187.0"

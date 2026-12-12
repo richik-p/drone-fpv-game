@@ -11,3 +11,7 @@ dist-single/
 .env.*.local
 dataset/
 dataset-*/
+# Python
+__pycache__/
+.pytest_cache/
+*.pyc

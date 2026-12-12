@@ -90,11 +90,11 @@ const WATER_PLANE = 1.6;
 const MAX_EVENTS = 24;
 
 /** Multiplier on the Cheeseman-Bennett term (1 = single rotor). Estimate. */
-const GE_GAIN = 3;
+export const GE_GAIN = 3;
 /** Largest thrust gain ground effect may give. Estimate. */
-const GE_CAP = 0.35;
+export const GE_CAP = 0.35;
 /** Height of the rotor plane above the airframe origin (m). */
-const ROTOR_HEIGHT = 0.02;
+export const ROTOR_HEIGHT = 0.02;
 const TWO_PI = Math.PI * 2;
 
 function smoothstep(a: number, b: number, x: number): number {

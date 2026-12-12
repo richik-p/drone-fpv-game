@@ -146,17 +146,18 @@ Plan, sources and what was built: `workshop-plan.md`.
 | [x] | T-72 | Full-rate export by re-flying: rotor speeds, thrust, specific force, angles, current; the data sheet's "what this is, and is not" | R-82 | 4 new tests; `npm run export:selftest` passes with `--full`, NumPy loads the tables |
 | [ ] | T-73 | Fit the simulated aircraft to a real one from measured flights; a sensor model; camera pictures rendered from recordings | what would make the data matter for a real aircraft | Not started: needs the owner to choose the aircraft and its command interface |
 
-## Milestone 13 — The flights as training data for policies (asked 2026-12-12; plan only)
+## Milestone 13 — The flights as training data for policies (asked 2026-12-12; first part built the same day)
 
-Plan and sources: `policy-training-plan.md`. Nothing is built.
+Plan and sources: `policy-training-plan.md`, which now begins with what was built. The owner chose the simulator: "use mujoco or something lightweight".
 
 | | ID | Task | Serves | Done when |
 | --- | --- | --- | --- | --- |
-| [ ] | T-74 | An export made for learning: task files, commands as thrust and body rates, a second set of axes, episodes with endings, a standard container | plan step 1 | Loaders in NumPy and PyTorch print a batch; the round trip of axes is tested; no strike rows |
-| [ ] | T-75 | The flight model from Python: a Gymnasium environment around the simulation, and a model card per aircraft | plan step 2 | A browser recording gives the same states through the Python interface |
-| [ ] | T-76 | The stock aircraft in the lab's simulator, and a parity test that puts a number on the gap | plan step 3 | Needs the lab's choice of simulator |
-| [ ] | T-77 | Relabelling human paths under varied dynamics; three training runs that show whether the flights help | plan step 4 | One page of results, including what did not help |
+| [x] | T-74 | An export made for learning: robotics axes, commands as thrust and body rates, the aircraft as a file, each task's geometry, stretches of unbroken flight | R-83 | 15 tests in `tests/learn.test.ts`; `npm run export:selftest` makes it through the real export. **Not done:** a per-row goal for lessons; a registered Minari dataset (the pack is flat arrays in the D4RL layout) |
+| [x] | T-75 | The flight model from Python | R-84, R-85 | Done another way than planned: not a bridge to the game's code, but the game's aircraft in MuJoCo, with a Gymnasium environment on it |
+| [x] | T-76 | The aircraft in MuJoCo, and a parity check that puts a number on the gap | R-84 | `python -m sticktime.parity` passes: 17 flights, four aircraft, 0.00000002 m. The plain model's gap is in `python/README.md` |
+| [~] | T-77 | Relabelling human paths under varied dynamics; training runs that show whether the flights help | R-85 | The relabelling is built (`python -m sticktime.track`). **No training run has been made**, and no pilots' flights have been through any of it: the figures are on flights flown by a script |
 | [ ] | T-78 | A trained policy flown in the browser as a ghost to race | plan step 5 | |
+| [x] | T-86 | The re-fly check and a fresh drone put down on a sample tick | R-86 | A test that fails without the fix |
 
 T-73 (a real aircraft) is step 6 of the same plan.
 
@@ -230,3 +231,8 @@ Plan: `missions-plan.md`. Nothing is built.
 - 2026-12-12 — Remaining browser checks run against a built copy after the gate went in: lesson, keyboard, radio and campaign all pass. The gate was also run in a browser against the live database (unknown name refused, taken name refused, a returning name in other capitals let in, nothing sent).
 - 2026-12-12 — The operations HUD says what load is still on board, and says for as long as it lasts that the drone is flying itself home on GPS.
 - 2026-12-12 — Owner asked two things, both "plan only". Whether the flights can be tied to a physics simulator so they matter for policy training: yes, in steps, written in `policy-training-plan.md` (milestone 13). And operations with a plan, cut scenes and characters: `missions-plan.md` (milestone 14). The second proposes one change to a content limit (people on the pilot's own side, never targets) and leaves it to the owner.
+- 2026-12-12 — Owner: "do the physics sim for data first, use mujoco or something lightweight". Built: the export's `--learn` folder (R-83), a Python package that builds the aircraft in MuJoCo from a file the export writes (D-70), and a parity check against flights from the game's own simulator. First run of the check: 2e-14 m on the first flight; over all seventeen, 1e-8 m. The random buffeting in a wake agrees too, because the generator was ported bit for bit.
+- 2026-12-12 — A plain model (thrust = k w² behind a motor lag) was first compared with the battery left out as well, and was 9 cm off in half a second. That was the voltage, not the aerodynamics: a fresh pack is above the nominal voltage. The plain model now keeps the battery, so the figure it gives is the worth of the aerodynamics alone.
+- 2026-12-12 — My replay tool first reported 8 mm of drift in half a second on the unchanged aircraft at every-tick tables, which could not be right. The inner loop's memory was being wiped at the start of each window (the aircraft's reset also reset the loop I was carrying along the recording). Fixed: under 0.1 mm at two seconds.
+- 2026-12-12 — Making the demo data found a fault in the re-fly check that is older than today (R-86, D-75): a fresh drone put down on a sample tick made a flight look "diverged". About one fresh drone in twenty. Such flights kept their fifty-a-second table but lost the full-rate one. Fixed, with a test.
+- 2026-12-12 — Not done, and said so in `python/README.md`: no policy trained, no pilots' flights through the tools (the export needs the owner's key), no real aircraft, no sensor model.

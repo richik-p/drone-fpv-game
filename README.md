@@ -224,7 +224,7 @@ Progress and settings are kept in the browser's local storage on your device.
 
 Checked here:
 
-- 474 automated tests (`npm test`): rate curves, step response, hover point,
+- 490 automated tests (`npm test`), and 14 more in Python for the MuJoCo side (`npm run learn:check`): rate curves, step response, hover point,
   top speed, battery endurance, prop wash, ground effect, wind, crash rules,
   frame-rate independence, stick directions, controller mapping, rates import,
   every scoring metric, gate logic, trick detection, progress, a scripted
@@ -329,14 +329,15 @@ Not checked:
 | `specs/tasks.md` | Task list with status and a log |
 | `specs/telemetry-plan.md` | Plan for usernames, stored flight data and a leaderboard, with the owner's decisions |
 | `specs/workshop-plan.md` | The workshop: what was built, the parts and their sources, the measured figures of every build, what it means for the lab's data |
-| `specs/policy-training-plan.md` | Plan only: how the recorded flights can be used with a physics simulator to train drone control policies, and what each step makes the data good for |
+| `specs/policy-training-plan.md` | How the recorded flights can be used with a physics simulator to train drone control policies: what is built (the MuJoCo model, the learning export) and the steps that are not |
 | `specs/missions-plan.md` | Plan only: operations with a plan screen, cut scenes, radio characters, a valley that moves, and new kinds of stage |
 | `reports/` | Research report on FPV training simulator design |
 | `research_notes/` | The notes behind the report, with what could be verified |
 | `src/sim/` | Flight model: rates, controller (with height hold), motors, aerodynamics, battery, contacts, water and foliage; the map and its war-zone generator |
 | `src/game/` | Campaign: mission engine, the operations, the tutorial's coach, ranks, settings |
 | `src/training/` | Lessons, session logic, metrics, tricks, ghosts, progress |
-| `src/telemetry/` | Flight recording: the run format, the recorder, flying a run again from its controls; sending runs to the database |
+| `src/telemetry/` | Flight recording: the run format, the recorder, flying a run again from its controls; sending runs to the database; the export, with its tables for learning |
+| `python/` | The game's aircraft in MuJoCo, checked against the game; tools that fly recorded flights there; a Gymnasium environment. Its own README says how |
 | `supabase/schema.sql` | The database: pilots, flights, the private store of recordings, the public leaderboard, and who may do what |
 | `src/input/` | Gamepad API, mapping wizard, keyboard |
 | `src/render/` | three.js scene: terrain and water, trees, grass, sky, effects, FPV lens |
@@ -506,6 +507,49 @@ battery voltage and current, airspeed, height, mass, the goal and the sticks.
 `--full-rate 1000` writes every tick of the physics. A flight gets a full
 table only if, flown again, it stays within half a metre of its stored
 track; strike stages are left out exactly as in the other tables.
+
+### For training control policies: the flights in MuJoCo
+
+```bash
+npm run export -- --learn
+```
+
+adds a `learn/` folder made for someone training a policy:
+
+- **Learning tables**, 100 rows a second (`--learn-rate 1000` for every tick),
+  in the axes robotics code uses (world east-north-up, body forward-left-up),
+  with the command written the way learned quadrotor policies give it: a
+  **collective thrust and a turn rate about each body axis**. In rate mode
+  that is the pilot's own command; on the assists it is what the assist asked
+  of the inner loop on the pilot's behalf.
+- **The aircraft as a file of numbers** another simulator can be set up with:
+  mass, inertia, rotors, thrust and drag constants, motor lag, battery, and
+  the inner loop's gains and mixer.
+- **Each task as geometry**: the start, the points to fly to, the solid
+  things, the ground.
+
+`python/` holds a package that builds the aircraft in **MuJoCo** from that
+file and uses the flights there. What has been measured (`npm run
+learn:check`; the figures are on flights flown by a script, since the export
+of pilots' flights needs the owner's key):
+
+- **The MuJoCo aircraft is the game's aircraft.** Seventeen reference flights
+  on four aircraft, up to 38 m/s, flown in both simulators from the same
+  commands, end within 0.00000002 m of each other. Take the aerodynamics out
+  of the model and the same flights are metres apart in two seconds.
+- **Recorded commands fit only the aircraft that flew them.** Played back in
+  MuJoCo they stay within a few centimetres for a second; on an aircraft 5 %
+  heavier they are 19 cm out after one second and 67 cm after two.
+- **A recorded path can be flown by another aircraft.** A tracking controller
+  follows the recorded paths to within about 9 cm on an aircraft 20 % heavier
+  with less thrust, more drag and slower motors, and writes the commands that
+  aircraft needed.
+- **A Gymnasium environment** flies each task with thrust and body rates as
+  the action, and can start episodes in states pilots reached.
+
+No policy has been trained on pilots' flights yet, and none of this touches a
+real aircraft. `python/README.md` has the commands and the limits;
+`specs/policy-training-plan.md` has the rest of the path.
 
 ### What this data is, and is not
 

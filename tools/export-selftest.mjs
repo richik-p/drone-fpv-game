@@ -201,6 +201,50 @@ print(" ".join(out))
     else check(false, `numpy could not read the full-rate tables: ${text.trim().split('\n').pop()}`);
   }
 
+  // ----- the learning tables: robotics axes, the command as thrust and body rates, the aircraft and the task
+  console.log('\nRunning the export with --learn ...');
+  const outLearn = join(out, 'with-learn');
+  const codeLearn = await main(['--url', base, '--out', outLearn, '--learn']);
+  check(codeLearn === 0, `the export with --learn finished (exit ${codeLearn})`);
+  const learnDir = join(outLearn, 'learn');
+  const learnIndex = readFileSync(join(learnDir, 'index.csv'), 'utf8').trim().split('\n');
+  const learnHead = learnIndex[0].split(',');
+  const learnLines = learnIndex.slice(1).map((l) => Object.fromEntries(l.split(',').map((v, i) => [learnHead[i], v])));
+  check(learnLines.length === 4 && readdirSync(join(learnDir, 'flights')).length === 4, `the four flights that have a table have a learning table (${learnLines.length}); the strike operation has none`);
+  check(existsSync(join(learnDir, 'aircraft', 'freestyle5.json')) && existsSync(join(learnDir, 'tasks', 'operation-basic.json')) && existsSync(join(learnDir, 'tasks', 'operation-basic.terrain.npy')), 'the aircraft and the task are written beside them');
+  check(!readdirSync(join(learnDir, 'tasks')).some((f) => /blackout/.test(f)), 'no task file for the strike operation');
+  const card = JSON.parse(readFileSync(join(learnDir, 'aircraft', 'freestyle5.json'), 'utf8'));
+  check(card.rotors.length === 4 && card.controller.gains.length === 3 && card.mass > 0.3, `the aircraft file has the rotors, the mass and the inner loop's gains (${card.name}, ${card.mass} kg)`);
+  const episodesCsv = readFileSync(join(learnDir, 'episodes.csv'), 'utf8').trim().split('\n');
+  check(episodesCsv.length - 1 >= 4, `episodes.csv lists the stretches of unbroken flight (${episodesCsv.length - 1})`);
+  check(/next\*\* row/.test(readFileSync(join(learnDir, 'README.md'), 'utf8')), 'its README says which row a command belongs to');
+  try {
+    const py = `
+import sys, json, numpy as np
+cols = [c["name"] for c in json.load(open(sys.argv[1] + "/columns.json"))]
+i = cols.index
+out = []
+for f in sys.argv[2:]:
+    a = np.load(sys.argv[1] + "/" + f)
+    assert a.dtype == np.float32 and a.ndim == 2 and a.shape[1] == len(cols), (a.dtype, a.shape)
+    q = a[:, i("qw"):i("qz") + 1]
+    assert abs(np.linalg.norm(q, axis=1) - 1).max() < 1e-4
+    air = (a[:, i("armed")] == 1) & (a[:, i("free_air")] == 1) & (a[:, i("agl")] > 1.5)
+    if air.sum() > 200:
+        # In steady flight the thrust asked for is near one g, and z is up: the drone is above the ground.
+        assert 7 < np.median(a[air, i("act_thrust")]) < 14, np.median(a[air, i("act_thrust")])
+        assert (a[air, i("pz")] > -5).all()
+    out.append("%dx%d" % a.shape)
+print(" ".join(out))
+`;
+    const seen = execFileSync('python3', ['-c', py, learnDir, ...learnLines.map((l) => l.file)], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
+    check(true, `numpy loads the learning tables: ${seen}; in the air the thrust asked for is about one g`);
+  } catch (e) {
+    const text = String(e.stderr || e.message);
+    if (/No module named|ENOENT|not found/.test(text)) console.log('      (python3 with numpy is not on this machine: that check was skipped)');
+    else check(false, `numpy could not read the learning tables: ${text.trim().split('\n').pop()}`);
+  }
+
   // Nothing to export is said in the right words for each reason.
   const say = async (argv) => {
     const lines = [];
