@@ -4,7 +4,7 @@
  * tell a part going on from a part being refused without looking.
  */
 
-export type UiSound = 'tick' | 'open' | 'equip' | 'locked' | 'level' | 'unlock' | 'back';
+export type UiSound = 'tick' | 'open' | 'equip' | 'locked' | 'level' | 'unlock' | 'back' | 'radio';
 
 function tone(ctx: AudioContext, out: AudioNode, at: number, from: number, to: number, seconds: number, gain: number, type: OscillatorType = 'sine'): void {
   const o = ctx.createOscillator();
@@ -51,6 +51,12 @@ function noise(ctx: AudioContext, out: AudioNode, at: number, seconds: number, g
 export function uiSound(ctx: AudioContext, out: AudioNode, kind: UiSound): void {
   const t = ctx.currentTime + 0.005;
   switch (kind) {
+    case 'radio':
+      // Somebody keys their radio: a click and a breath of hiss.
+      noise(ctx, out, t, 0.018, 0.16, 'bandpass', 2400, 2.2);
+      noise(ctx, out, t + 0.02, 0.09, 0.035, 'bandpass', 1700, 0.9);
+      tone(ctx, out, t, 1250, 980, 0.03, 0.035, 'square');
+      break;
     case 'tick':
       // Moving between cards: barely there.
       noise(ctx, out, t, 0.012, 0.05, 'bandpass', 3200, 3);

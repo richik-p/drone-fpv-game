@@ -13,6 +13,7 @@ import * as THREE from 'three';
 import { MotorAudio } from './audio/motors';
 import { CampaignStore, rankFor } from './game/campaign';
 import { MissionSession, missionColliders } from './game/mission';
+import { Radio, type RadioLine } from './game/radio';
 import { buildMissions } from './game/missions';
 import type { Assist, DroneLoss, MissionDef, OpsMarker } from './game/missionTypes';
 import { loadSettings, safeStorage, saveSettings, type Settings } from './game/settings';
@@ -203,6 +204,10 @@ class Game {
   private readonly input = new InputManager(this.store);
   private readonly progress = new ProgressStore(this.store);
   private readonly audio = new MotorAudio();
+  /** The voices on the radio during an operation, what has been done so far (they notice when nothing is), and whether the motors have been started. */
+  private radio: Radio | null = null;
+  private radioProgress = 0;
+  private launched = false;
   private readonly world = new World();
   private readonly scenery = buildScenery(this.world);
   private readonly missions = buildMissions(this.scenery);
@@ -587,7 +592,7 @@ class Game {
         this.campaign.get(def.id),
         this.settings.opsAssist,
         this.controllerStatus(),
-        (canvas) => drawMissionMap(canvas, this.scenery, this.world, def),
+        (canvas, show) => drawMissionMap(canvas, this.scenery, this.world, def, { show }),
         this.settings.camera,
         {
           fly: () => this.startMission(def),
@@ -638,8 +643,44 @@ class Game {
         },
         this.recordedLine(),
         this.awardPanel(),
+        this.lastWord(),
       ),
     );
+  }
+
+  /** What was said on the radio when the operation ended, for the debrief. */
+  private lastWord(): RadioLine | null {
+    const log = this.radio?.log ?? [];
+    for (let i = log.length - 1; i >= 0; i--) if (log[i]!.cue === 'won' || log[i]!.cue === 'failed') return log[i]!;
+    return null;
+  }
+
+  /** One frame of the radio: start-up, what the flight's numbers show, and what is on the air. */
+  private radioStep(dt: number, mission: MissionSession, radio: Radio): void {
+    const quad = this.quad;
+    if (quad.armed && !this.launched) {
+      this.launched = true;
+      radio.cue('launch', 0);
+    }
+    if (!mission.result) {
+      radio.watch(dt, {
+        exposure: mission.ops.exposure,
+        seen: mission.ops.seen,
+        signal: mission.ops.signal,
+        timeLeft: mission.ops.timeLeft,
+        battery: quad.battery.infinite ? 1 : quad.battery.soc,
+        progress: this.radioProgress,
+        flying: quad.armed && !quad.crashed && !mission.awaitingRespawn && !mission.rescuing,
+        bingo: 0,
+      });
+    }
+    const now = radio.step(dt);
+    this.hud.setRadio(now);
+    if (now?.began) {
+      this.audio.ui('radio');
+      // In the recording, so a study can tell what the pilot had been told. It changes nothing when the run is flown again.
+      this.recorder?.note('radio', now.cue);
+    }
   }
 
   /** The lesson to offer on the main button: the first one without a medal that is open. */
@@ -1281,8 +1322,13 @@ class Game {
     const flown = jam === 1 ? def : { ...def, jammers: def.jammers.map((j) => ({ ...j, radius: j.radius * jam })) };
     // A GPS can fly the drone back out of a jammer, on the assist that can be flown by its own sticks.
     const rescue = build !== null && build.features.rescue && assist === 'easy';
-    const mission = new MissionSession(flown, this.world, { cameraTilt: this.settings.cameraTilt, assist, tagRange: build?.features.tagRange, hook: build?.features.hook, rescue });
+    const mission = new MissionSession(flown, this.world, { cameraTilt: this.settings.cameraTilt, assist, tagRange: build?.features.tagRange, hook: build?.features.hook, rescue, voices: true });
     this.mission = mission;
+    this.radio = new Radio(def.radio, def.id, this.campaign.get(def.id).attempts);
+    // On the guided first flight the prompts on the screen do the talking; the radio keeps to what matters.
+    this.radio.quiet = def.tutorial === true;
+    this.radioProgress = 0;
+    this.launched = false;
     this.view.setLayout(mission.layout, true);
     this.view.setMission(mission);
     if (def.sky && def.sky !== this.appliedSky) {
@@ -1313,6 +1359,8 @@ class Game {
   private clearMission(): void {
     this.coach = null;
     this.hud.setCoach(null);
+    this.radio = null;
+    this.hud.setRadio(null);
     if (!this.mission) return;
     this.mission = null;
     this.view.setMission(null);
@@ -1588,6 +1636,7 @@ class Game {
       this.history.push(quad.pos, quad.quat);
     }
     if (mission) this.missionEvents(mission);
+    if (mission && this.radio) this.radioStep(dt, mission, this.radio);
     if (quad.armed) this.flightTime += dt;
     if (quad.armed && !quad.crashed && !quad.onGround && !quad.supported) this.airborne += dt;
     this.fade = Math.min(1, this.fade + dt * 2.5);
@@ -1610,6 +1659,7 @@ class Game {
         const p = mission.respawnPose();
         this.placeQuad(p.x, p.y, p.z, p.heading, 0);
         mission.notifyRespawn();
+        this.radio?.cue(mission.ops.dronesLeft <= 1 ? 'lastDrone' : 'fresh');
         this.fade = 0;
         this.feedLost = false;
         this.lostAt = -1;
@@ -1626,7 +1676,9 @@ class Game {
       for (const u of this.workshop.airframesOpenedSince(openBefore)) if (!award.unlocked.some((x) => x.kind === 'airframe' && x.id === u.id)) award.unlocked.push(u);
       this.lastAward = award;
       this.recorder?.finish({ completed: mr.completed, score: mr.score, stars: mr.stars, medal: null, time: mr.time, reason: mr.failReason });
-      this.finishAt = this.clock + 2.4;
+      // Long enough for the last word on the radio to be read.
+      this.radio?.cue(mr.completed ? 'won' : 'failed');
+      this.finishAt = this.clock + (this.radio ? 3.4 : 2.4);
       if (mission.result.completed) {
         this.audio.beep(1047, 0.12, 0.1);
         this.audio.beep(1568, 0.3, 0.1);
@@ -1749,25 +1801,33 @@ class Game {
         case 'tagged':
           this.recorder?.note('marked', e.id);
           this.audio.beep(1568, 0.1, 0.1);
+          this.radioProgress++;
+          this.radio?.cue('marked');
           break;
         case 'checkpoint':
           this.recorder?.note('checkpoint', e.index);
           this.audio.beep(1320, 0.06, 0.08);
+          this.radioProgress++;
+          this.radio?.cue('checkpoint');
           break;
         case 'delivered':
           this.recorder?.note('delivered', e.index);
           this.audio.beep(1175, 0.14, 0.1);
+          this.radioProgress++;
+          this.radio?.cue('delivered');
           break;
         case 'score':
           this.say(`+${e.points}  ${e.text}`, 'good', 1.8);
           break;
         case 'spotted':
           this.recorder?.note('spotted');
-          this.say('A sentry has you. Get behind something', 'warn', 3);
+          // Kestrel says it, this time and every time after (the radio watches the sentries itself).
           this.audio.beep(440, 0.25, 0.12);
           break;
         case 'stage':
           this.recorder?.note('stage', e.index);
+          this.radioProgress++;
+          this.radio?.cue('stage', e.index);
           this.say(mission.hud.objectiveText, 'info', 3);
           this.audio.beep(988, 0.1, 0.1);
           break;
@@ -1775,9 +1835,11 @@ class Game {
           // Marked in the recording: between these two notes the sticks are the drone's, not the pilot's.
           this.recorder?.note('rescue', e.on ? 'on' : 'off');
           this.audio.beep(e.on ? 440 : 880, 0.18, 0.1);
+          this.radio?.cue(e.on ? 'rescue' : 'rescueOff');
           break;
         case 'droneLost':
           this.recorder?.note('lost', e.reason);
+          if (e.reason !== 'strike') this.radio?.cue(e.reason === 'crash' ? 'lostCrash' : e.reason === 'jammed' ? 'lostJammed' : e.reason === 'shotDown' ? 'lostShot' : 'lostBattery');
           this.lostAt = this.clock;
           // A drone that is destroyed or jammed sends no more picture.
           this.feedLost = e.reason === 'strike' || e.reason === 'shotDown' || e.reason === 'jammed';
@@ -2264,6 +2326,11 @@ class Game {
   get debugReplay(): unknown {
     const r = this.replay;
     return r ? { time: r.time, playing: r.playing, speed: r.speed, view: r.view, duration: runSeconds(r.run), x: this.replaySample.x, y: this.replaySample.y, z: this.replaySample.z } : null;
+  }
+
+  /** Everything said on the radio in this operation so far. */
+  get debugRadio(): unknown {
+    return this.radio ? this.radio.log.map((l) => ({ ...l })) : null;
   }
 
   get debugMission(): unknown {

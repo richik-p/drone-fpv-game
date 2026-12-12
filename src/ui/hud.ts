@@ -6,6 +6,7 @@
 
 import type { Sticks } from '../sim/controller';
 import type { OpsHud, OpsMarker } from '../game/missionTypes';
+import { CAST, type RadioNow } from '../game/radio';
 import type { SessionHud } from '../training/types';
 import './coach.css';
 import type { CoachView } from '../game/tutorial';
@@ -93,6 +94,10 @@ export class Hud {
   private readonly meterLabel: TextCell;
   private readonly link: TextCell;
   private lastExposure = -1;
+  private readonly radio: HTMLElement;
+  private readonly radioWho: TextCell;
+  private readonly radioText: TextCell;
+  private radioIndex = -1;
   private readonly coach: HTMLElement;
   private readonly coachStep: TextCell;
   private readonly coachPips: HTMLElement;
@@ -129,6 +134,10 @@ export class Hud {
       this.taskLap.el,
     );
 
+    this.radioWho = new TextCell(h('span', { class: 'voice' }));
+    this.radioText = new TextCell(h('span'));
+    this.radio = h('div', { class: 'radio', role: 'status', 'aria-live': 'polite' }, this.radioWho.el, this.radioText.el);
+    this.radio.hidden = true;
     this.toastText = new TextCell(h('span'));
     this.toast = h('div', { class: 'toast', role: 'status' }, this.toastText.el);
 
@@ -184,6 +193,7 @@ export class Hud {
       this.task,
       this.coach,
       this.toast,
+      this.radio,
       this.sticks,
       this.hint,
       this.perf.el,
@@ -196,6 +206,25 @@ export class Hud {
 
   show(on: boolean): void {
     this.el.hidden = !on;
+  }
+
+  /** What is on the radio, or null for silence. */
+  setRadio(now: RadioNow | null): void {
+    if (!now) {
+      if (!this.radio.hidden) this.radio.hidden = true;
+      this.radioIndex = -1;
+      return;
+    }
+    if (now.index === this.radioIndex) return;
+    this.radioIndex = now.index;
+    this.radioWho.set(CAST[now.who].name);
+    this.radioWho.el.style.setProperty('--hue', String(CAST[now.who].hue));
+    this.radioText.set(now.text);
+    this.radio.hidden = false;
+    // Start the little rise again for each new line.
+    this.radio.classList.remove('in');
+    void this.radio.offsetWidth;
+    this.radio.classList.add('in');
   }
 
   /** Key hints along the bottom edge: pairs of [key, what it does]. */

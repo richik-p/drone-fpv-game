@@ -251,6 +251,8 @@ export interface MissionOptions {
   hook?: boolean;
   /** The drone can find its own way back (a GPS, on an assist that can fly it): jammed, it returns instead of being lost, once per drone. */
   rescue?: boolean;
+  /** There is a radio, and someone on it calls a sentry's sighting: the mission keeps that warning off the screen. */
+  voices?: boolean;
 }
 
 export class MissionSession implements MissionRuntime {
@@ -263,6 +265,7 @@ export class MissionSession implements MissionRuntime {
   result: MissionResult | null = null;
 
   private readonly world: MissionWorld;
+  private readonly voices: boolean;
   private readonly assist: Assist;
   /** Camera axis in the body frame: forward (-Z) tilted up. */
   private readonly camY: number;
@@ -339,6 +342,7 @@ export class MissionSession implements MissionRuntime {
     this.tagRange = TAG_RANGE * Math.max(0.5, opts.tagRange ?? 1);
     this.hook = opts.hook === true;
     this.canRescue = opts.rescue === true;
+    this.voices = opts.voices === true;
     this.rescueLeft = this.canRescue;
     const tilt = opts.cameraTilt * DEG;
     this.camY = Math.sin(tilt);
@@ -861,7 +865,7 @@ export class MissionSession implements MissionRuntime {
     if (!this.spotted && ops.exposure >= SPOTTED_AT) {
       this.spotted = true;
       this.events.push({ type: 'spotted' });
-      this.say('A lookout has seen you. Break line of sight.', 'warn', 3);
+      if (!this.voices) this.say('A lookout has seen you. Break line of sight.', 'warn', 3);
     }
     if (ops.exposure >= 1) {
       ops.exposure = 1;

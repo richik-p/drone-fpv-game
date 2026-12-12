@@ -4,7 +4,7 @@
  * route, targets and threats on top.
  */
 
-import type { MissionDef } from '../game/missionTypes';
+import type { MapShow, MissionDef } from '../game/missionTypes';
 import type { Scenery } from '../sim/map';
 import { WATER_LEVEL, type World } from '../sim/world';
 
@@ -27,14 +27,41 @@ const COLORS = {
   dim: '#9aa8b4',
 };
 
-export function drawMissionMap(canvas: HTMLCanvasElement, scenery: Scenery, world: World, def: MissionDef): void {
+/** How a drawn map relates to the world: for putting more on it, and for reading a click. */
+export interface MapView {
+  /** Size in CSS pixels. */
+  width: number;
+  height: number;
+  /** Pixels per metre. */
+  scale: number;
+  /** World (x, z) to pixels, and back. */
+  toX(x: number): number;
+  toY(z: number): number;
+  fromX(px: number): number;
+  fromY(py: number): number;
+  /** The 2-D context, already scaled to CSS pixels. */
+  g: CanvasRenderingContext2D;
+}
+
+export interface MapOptions {
+  /** Ring this kind of thing: what a line of the briefing is talking about. */
+  show?: MapShow | null;
+  /** Leave the operation's own dashed route off (the plan screen draws the pilot's). */
+  noRoute?: boolean;
+  /** More places to keep in the picture: (x, z) pairs. */
+  include?: [number, number][];
+  /** Size to draw at when the canvas has none of its own yet. */
+  size?: [number, number];
+}
+
+export function drawMissionMap(canvas: HTMLCanvasElement, scenery: Scenery, world: World, def: MissionDef, opts: MapOptions = {}): MapView | null {
   const dpr = Math.min(2, window.devicePixelRatio || 1);
-  const cssW = canvas.clientWidth || 420;
-  const cssH = canvas.clientHeight || 315;
+  const cssW = canvas.clientWidth || opts.size?.[0] || 420;
+  const cssH = canvas.clientHeight || opts.size?.[1] || 315;
   canvas.width = Math.round(cssW * dpr);
   canvas.height = Math.round(cssH * dpr);
   const g = canvas.getContext('2d');
-  if (!g) return;
+  if (!g) return null;
   g.setTransform(dpr, 0, 0, dpr, 0, 0);
 
   // Everything the mission touches, with a margin, at the canvas's own shape.
@@ -54,6 +81,7 @@ export function drawMissionMap(canvas: HTMLCanvasElement, scenery: Scenery, worl
   }
   for (const l of def.lookouts) include(l.x, l.z, l.range * 0.5);
   for (const j of def.jammers) include(j.x, j.z, j.radius);
+  for (const [x, z] of opts.include ?? []) include(x, z);
   let x0 = Math.min(...xs);
   let x1 = Math.max(...xs);
   let z0 = Math.min(...zs);
@@ -180,15 +208,18 @@ export function drawMissionMap(canvas: HTMLCanvasElement, scenery: Scenery, worl
   let n = 0;
   let px = X(def.launch.x);
   let py = Y(def.launch.z);
+  const noRoute = opts.noRoute === true;
   const leg = (x: number, y: number, color: string): void => {
-    g.strokeStyle = color;
-    g.lineWidth = 1.4;
-    g.setLineDash([5, 4]);
-    g.beginPath();
-    g.moveTo(px, py);
-    g.lineTo(x, y);
-    g.stroke();
-    g.setLineDash([]);
+    if (!noRoute) {
+      g.strokeStyle = color;
+      g.lineWidth = 1.4;
+      g.setLineDash([5, 4]);
+      g.beginPath();
+      g.moveTo(px, py);
+      g.lineTo(x, y);
+      g.stroke();
+      g.setLineDash([]);
+    }
     px = x;
     py = y;
   };
@@ -277,4 +308,33 @@ export function drawMissionMap(canvas: HTMLCanvasElement, scenery: Scenery, worl
   g.lineTo(cssW - 21, 35);
   g.closePath();
   g.fill();
+
+  // What the briefing is talking about, ringed.
+  const ring = (x: number, z: number, r = 13): void => {
+    const cx = Math.max(8, Math.min(cssW - 8, X(x)));
+    const cy = Math.max(8, Math.min(cssH - 8, Y(z)));
+    g.strokeStyle = 'rgba(255,255,255,0.35)';
+    g.lineWidth = 6;
+    g.beginPath();
+    g.arc(cx, cy, r + 3, 0, Math.PI * 2);
+    g.stroke();
+    g.strokeStyle = '#ffffff';
+    g.lineWidth = 2;
+    g.beginPath();
+    g.arc(cx, cy, r, 0, Math.PI * 2);
+    g.stroke();
+  };
+  const show = opts.show;
+  if (show === 'launch') ring(def.launch.x, def.launch.z, 15);
+  else if (show === 'sentries') for (const l of def.lookouts) ring(l.x, l.z);
+  else if (show === 'jammers') for (const j of def.jammers) ring(j.x, j.z);
+  else if (show === 'targets') for (const t of def.targets) ring(t.x, t.z);
+  else if (show === 'route' || show === 'drops') {
+    for (const s of def.stages) {
+      if (show === 'route' && s.type === 'route') for (const c of s.checkpoints) ring(c.x, c.z, 8);
+      if (show === 'drops' && s.type === 'deliver') for (const d of s.drops) ring(d.x, d.z);
+    }
+  }
+
+  return { width: cssW, height: cssH, scale: k, toX: X, toY: Y, fromX: (px) => x0 + px / k, fromY: (py) => z0 + py / k, g };
 }

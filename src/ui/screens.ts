@@ -5,7 +5,8 @@
 
 import type { Sticks } from '../sim/controller';
 import { rankFor, type CampaignStore } from '../game/campaign';
-import { ASSIST_INFO, ASSIST_ORDER, missionLoad, type Assist, type CampaignProgress, type MissionDef, type MissionResult } from '../game/missionTypes';
+import { ASSIST_INFO, ASSIST_ORDER, briefLine, missionLoad, type Assist, type CampaignProgress, type MapShow, type MissionDef, type MissionResult } from '../game/missionTypes';
+import { CAST, type RadioLine, type Speaker } from '../game/radio';
 import type { Settings } from '../game/settings';
 import type { InputManager, InputSource } from '../input/manager';
 import { MappingWizard, sticksFromProfile, WIZARD_PROMPTS, type InputProfile } from '../input/profile';
@@ -561,6 +562,11 @@ export function infoScreen(a: { back(): void; setup(): void }): HTMLElement {
 
 // ------------------------------------------------------------------ operations
 
+/** Who is speaking: a small name plate in that person's colour. */
+export function voiceBadge(who: Speaker): HTMLElement {
+  return h('span', { class: 'voice', style: `--hue:${CAST[who].hue}`, title: CAST[who].role }, CAST[who].name);
+}
+
 export function missionBriefingScreen(
   def: MissionDef,
   /** What to call it above the title: "Training", or "Operation 3 of 10" (see `missionLabel`). */
@@ -568,15 +574,36 @@ export function missionBriefingScreen(
   p: CampaignProgress,
   assist: Assist,
   controller: ControllerStatus,
-  drawMap: (canvas: HTMLCanvasElement) => void,
+  /** Draw the map, ringing what `show` names (null for nothing). */
+  drawMap: (canvas: HTMLCanvasElement, show: MapShow | null) => void,
   view: 'fpv' | 'chase',
-  a: { fly(): void; back(): void; setup(): void; assist(v: Assist): void; view(v: 'fpv' | 'chase'): void; workshop: (() => void) | null },
+  a: { fly(): void; back(): void; setup(): void; assist(v: Assist): void; view(v: 'fpv' | 'chase'): void; workshop: (() => void) | null; plan?: (() => void) | null },
   /** The build from the workshop that will be flown; null when the operation sets its own aircraft. */
   aircraft: { name: string; detail: string; caution?: string } | null = null,
 ): HTMLElement {
   const canvas = h('canvas', { class: 'opmap', 'aria-label': 'Map of the operation' });
   // Draw once it has a size.
-  requestAnimationFrame(() => drawMap(canvas));
+  requestAnimationFrame(() => drawMap(canvas, null));
+  // The orders, as the people who give them: pointing at a line rings what it is about on the map.
+  let shown: MapShow | null = null;
+  const point = (show: MapShow | null): void => {
+    if (show === shown) return;
+    shown = show;
+    if (canvas.isConnected) drawMap(canvas, show);
+  };
+  const orders = h(
+    'ol',
+    { class: 'orders' },
+    ...def.briefing.map((raw) => {
+      const l = briefLine(raw);
+      return h(
+        'li',
+        { class: `order${l.show ? ' points' : ''}`, tabindex: l.show ? 0 : undefined, onmouseenter: () => point(l.show), onmouseleave: () => point(null), onfocus: () => point(l.show), onblur: () => point(null) },
+        voiceBadge(l.who),
+        h('span', { class: 'said' }, l.text),
+      );
+    }),
+  );
   const strikes = def.stages.reduce((n, s) => n + (s.type === 'strike' ? s.targets.length : 0), 0);
   const facts = [
     `${def.drones} drones`,
@@ -656,7 +683,7 @@ export function missionBriefingScreen(
           'div',
           { style: 'display:flex;flex-direction:column;gap:12px' },
           h('h3', null, 'Orders'),
-          h('ol', null, ...def.briefing.map((b) => h('li', null, b))),
+          orders,
           h('p', { class: 'note plain' }, facts.join('. '), '.'),
           h('h3', { style: 'margin-top:6px' }, 'View'),
           viewRow,
@@ -684,7 +711,7 @@ export function missionBriefingScreen(
       p.attempts > 0 ? h('p', { class: 'label' }, `Best so far: ${p.bestScore} points, ${p.bestStars} of 3 stars, ${p.attempts} ${p.attempts === 1 ? 'attempt' : 'attempts'}`) : null,
       blocked ? controllerStatus(controller) : null,
       // What will be launched sits beside the button that launches it, where it cannot scroll out of sight.
-      h('div', { class: 'actions' }, btn('Launch', a.fly, { primary: true, small: 'Enter' }), blocked ? btn('Controller setup', a.setup) : null, btn('Back', a.back, { quiet: true, small: 'Esc' }), aircraft ? aircraftBlock(aircraft, a.workshop, true) : null),
+      h('div', { class: 'actions' }, btn('Launch', a.fly, { primary: true, small: 'Enter' }), a.plan ? btn('Plan the flight', a.plan, { small: 'P' }) : null, blocked ? btn('Controller setup', a.setup) : null, btn('Back', a.back, { quiet: true, small: 'Esc' }), aircraft ? aircraftBlock(aircraft, a.workshop, true) : null),
     ),
   );
 }
@@ -701,6 +728,8 @@ export function missionDebriefScreen(
   recorded = '',
   /** What the flight earned the airframe (the workshop's panel), if anything. */
   earned: HTMLElement | null = null,
+  /** The last word on the radio, if anybody had one. */
+  said: RadioLine | null = null,
 ): HTMLElement {
   const rank = rankFor(totalScore);
   const promoted = rank.name !== rankBefore;
@@ -718,6 +747,7 @@ export function missionDebriefScreen(
         h('span', { class: 'label' }, `After action  ${def.title}`),
         h('h2', null, r.completed ? (def.tutorial ? 'Training complete' : 'Operation complete') : (r.failReason ?? (def.tutorial ? 'Training not finished' : 'Operation failed'))),
       ),
+      said ? h('p', { class: 'quote' }, voiceBadge(said.who), h('span', null, `“${said.text}”`)) : null,
       h(
         'div',
         { class: 'result-head' },

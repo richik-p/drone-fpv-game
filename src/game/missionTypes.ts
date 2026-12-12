@@ -11,6 +11,20 @@
 
 import type { Box, Capsule, WindConfig } from '../sim/world';
 import type { ResolvedLayout, SessionHud } from '../training/types';
+import type { RadioScript, Speaker } from './radio';
+
+/** What a line of the briefing lights up on the map while it is being said. */
+export type MapShow = 'launch' | 'route' | 'targets' | 'drops' | 'sentries' | 'jammers';
+
+/** A line of the briefing: plain words are Ops speaking; anyone else, or a line that points at the map, says so. */
+export type BriefLine = string | { who: Speaker; text: string; show?: MapShow };
+
+export function briefLine(l: BriefLine): { who: Speaker; text: string; show: MapShow | null } {
+  return typeof l === 'string' ? { who: 'ops', text: l, show: null } : { who: l.who, text: l.text, show: l.show ?? null };
+}
+
+/** The campaign's three parts, by `MissionDef.act`. */
+export const ACTS = ['Learning the valley', 'Keeping it supplied', 'The jammers'];
 
 /** How much help the flight controller gives. Less help earns a bonus on the score. */
 export type Assist = 'easy' | 'angle' | 'limit' | 'acro';
@@ -126,7 +140,11 @@ export interface MissionDef {
   summary: string;
   /** The guided first flight: flown in the Easy assist with step-by-step prompts. */
   tutorial?: boolean;
-  briefing: string[];
+  /** Which part of the campaign it belongs to: 1, 2 or 3 (see `ACTS`). Left out: 1. */
+  act?: number;
+  briefing: BriefLine[];
+  /** The operation's own radio lines; the general ones fill in for the rest. */
+  radio?: RadioScript;
   launch: { x: number; z: number; heading: number };
   /** Drones available, including the first. Losing one puts a fresh one on the launch pad. */
   drones: number;
