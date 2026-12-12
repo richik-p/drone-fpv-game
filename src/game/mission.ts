@@ -431,6 +431,7 @@ export class MissionSession implements MissionRuntime {
       score: 0,
       dronesLeft: Math.max(1, Math.floor(def.drones)),
       dronesTotal: Math.max(1, Math.floor(def.drones)),
+      load: 0,
       exposure: 0,
       seen: false,
       signal: 1,
@@ -491,6 +492,7 @@ export class MissionSession implements MissionRuntime {
     // The drone carries what is still to be delivered. (A lost drone's load is lost with it; the next one brings the rest.)
     const load = this.awaiting ? 0 : this.carried;
     if (quad.load !== load) quad.load = load;
+    this.ops.load = load;
 
     if (hud.phase === 'ready') {
       if (quad.armed) hud.phase = 'flying';
@@ -786,6 +788,8 @@ export class MissionSession implements MissionRuntime {
     if (this.rescueOn) {
       // The drone is flying itself and needs no picture. It hands back once the picture has held for a moment, or it is home, or it is down.
       this.jamTime = 0;
+      // Said for as long as it lasts: the sticks do nothing meanwhile, and the pilot should know why.
+      this.say('No picture. The drone is flying itself back on GPS', 'bad', 0.6);
       this.rescueClear = raw > RESCUE_SIGNAL ? this.rescueClear + dt : 0;
       const home = Math.hypot(pos.x - this.def.launch.x, pos.z - this.def.launch.z) < RESCUE_HOME;
       if (this.rescueClear >= RESCUE_HOLD || home || !quad.armed || quad.crashed) {

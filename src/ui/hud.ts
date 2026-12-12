@@ -355,7 +355,8 @@ export class Hud {
       return;
     }
     this.opsScore.set(String(o.score));
-    this.opsDrones.set(`DRONES ${'▲'.repeat(Math.max(0, o.dronesLeft))}${'△'.repeat(Math.max(0, o.dronesTotal - o.dronesLeft))}`);
+    // What is still on board is weight the pilot can feel: said next to the drones.
+    this.opsDrones.set(`DRONES ${'▲'.repeat(Math.max(0, o.dronesLeft))}${'△'.repeat(Math.max(0, o.dronesTotal - o.dronesLeft))}${o.load > 0 ? `   LOAD ${Math.round(o.load * 1000)} g` : ''}`);
     this.opsTime.set(`TIME ${clock(Math.max(0, o.timeLeft))}`);
     this.opsTime.el.style.color = o.timeLeft < 20 ? 'var(--bad)' : '';
 

@@ -48,6 +48,8 @@ const fs = require('fs');
   await page.waitForTimeout(900);
   const pad = await g(() => window.__sticktime.debugQuad);
   check(said && Math.abs(pad.load * 1000 - Number(said[1])) < 1, `the drone on the pad carries it (${Math.round(pad.load * 1000)} g)`);
+  const hudLoad = /LOAD (\d+) g/.exec(await page.locator('body').innerText());
+  check(said && hudLoad && hudLoad[1] === said[1], `the flight display says what is on board (${hudLoad ? hudLoad[0] : 'nothing found'})`);
   await page.keyboard.press('Enter');
   await page.waitForTimeout(300);
   await page.keyboard.down('KeyW');

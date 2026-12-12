@@ -185,6 +185,8 @@ export interface OpsHud {
   /** 1 = clean video link, 0 = lost. */
   signal: number;
   timeLeft: number;
+  /** Supplies still on board (kg); 0 when the operation carries none. */
+  load: number;
   /** What the pilot should be looking for now (at most six). */
   markers: OpsMarker[];
 }
