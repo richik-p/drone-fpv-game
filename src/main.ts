@@ -24,7 +24,7 @@ import { blankStateSample, encodeRun, FLAG_ARMED, runSeconds, sampleState, sampl
 import { BACKEND } from './telemetry/config';
 import { browserCompress, browserFamily, makeQueue, NoSuchBoard, pilotName, Uploader, type RunEnding } from './telemetry/upload';
 import { enterAs } from './telemetry/gate';
-import { ASSIST_INFO, missionLoad, missionReach } from './game/missionTypes';
+import { ACTS, ASSIST_INFO, missionLoad, missionReach } from './game/missionTypes';
 import { LeaderboardScreen, pilotGate, pilotScreen } from './ui/pilot';
 import { ReplayScreen } from './ui/replay';
 import { InputManager, type InputFrame } from './input/manager';
@@ -46,6 +46,8 @@ import type { LessonDef, Vec3 } from './training/types';
 import { Hud, MAX_MARKERS, type HudFrame } from './ui/hud';
 import { drawMissionMap } from './ui/missionMap';
 import { drawRoute, PlanScreen } from './ui/planScreen';
+import { CineOverlay } from './ui/cine';
+import { endingScene, launchScene, lostCamera, Scene, type Shot } from './game/cutscene';
 import { cleanPlan, craftOf, planDef, planRecord, planStats, STOCK_CRAFT, type Craft, type FlightPlan, type PlanRecord, type PlanStats } from './game/plan';
 import {
   briefingScreen,
@@ -134,7 +136,7 @@ function hoverThrottle(p: QuadParams): number {
   return Math.max(0.05, Math.min(0.9, (command - p.idle) / (1 - p.idle)));
 }
 
-type State = 'plan' | 'menu' | 'ops' | 'school' | 'info' | 'briefing' | 'mbrief' | 'free' | 'flying' | 'paused' | 'debrief' | 'mdebrief' | 'settings' | 'setup' | 'checklist' | 'replay' | 'pilot' | 'leaderboard' | 'workshop' | 'gate';
+type State = 'scene' | 'plan' | 'menu' | 'ops' | 'school' | 'info' | 'briefing' | 'mbrief' | 'free' | 'flying' | 'paused' | 'debrief' | 'mdebrief' | 'settings' | 'setup' | 'checklist' | 'replay' | 'pilot' | 'leaderboard' | 'workshop' | 'gate';
 
 /** Where the pilot's plans are kept, by operation. */
 const PLANS_KEY = 'sticktime.plans.v1';
@@ -228,6 +230,15 @@ class Game {
   private plannedStats: PlanStats | null = null;
   private planScreen: PlanScreen | null = null;
   private seenSeconds = 0;
+  /** The cut scene being played, if one is: before a flight, or after it over the recording. */
+  private scene: { kind: 'launch' | 'ending'; scene: Scene; run: Run | null; shot: number } | null = null;
+  /** Operations whose launch scene has been shown since the page was opened: a retry goes straight to the pad. */
+  private readonly sceneSeen = new Set<string>();
+  private readonly cineCam = { pos: { x: 0, y: 0, z: 0 }, look: { x: 0, y: 0, z: 0 }, fov: 46 };
+  private cineUi!: CineOverlay;
+  private cineZoom = 46;
+  /** How the drone being waited for was lost. */
+  private lossKind: DroneLoss | null = null;
   private readonly world = new World();
   private readonly scenery = buildScenery(this.world);
   private readonly missions = buildMissions(this.scenery);
@@ -420,6 +431,7 @@ class Game {
     this.view = new GameView(canvas, this.world, this.scenery, params, this.settings.quality);
     this.appliedQuality = this.settings.quality;
     this.hud = new Hud(this.ui);
+    this.cineUi = new CineOverlay(this.ui);
     this.view.setMode('chase');
     this.applySettings(false);
     this.resize();
@@ -1434,7 +1446,7 @@ class Game {
     this.switchSeen = false;
   }
 
-  private startMission(def: MissionDef): void {
+  private startMission(def: MissionDef, withScene = true): void {
     this.clearMission();
     this.lesson = null;
     this.session = null;
@@ -1494,7 +1506,103 @@ class Game {
       drain: true,
       spawn: mission.layout.spawn,
     });
+    // The first time an operation is launched, a look at it first. A retry goes straight to the pad.
+    if (withScene && this.settings.scenes && !def.tutorial && !this.sceneSeen.has(def.id)) {
+      this.sceneSeen.add(def.id);
+      const act = def.act ?? 1;
+      if (this.playScene('launch', launchScene(planned, plan, this.world, { over: `Act ${act} · ${ACTS[act - 1] ?? ''}`, title: def.title }), null)) return;
+    }
     if (!def.tutorial) this.say(`${missionLabel(this.missions, def)}: ${def.title}`, 'info', 3.5);
+  }
+
+  // ----- cut scenes
+
+  private playScene(kind: 'launch' | 'ending', shots: Shot[], run: Run | null): boolean {
+    if (shots.length === 0) return false;
+    this.scene = { kind, scene: new Scene(shots), run, shot: 0 };
+    this.state = 'scene';
+    this.hud.show(false);
+    this.cineUi.show(true);
+    this.audio.silence();
+    this.input.clearKeys();
+    return true;
+  }
+
+  private endScene(): void {
+    const s = this.scene;
+    this.scene = null;
+    this.cineUi.show(false);
+    this.fs.cine = null;
+    if (!s) return;
+    if (s.kind === 'launch') {
+      this.state = 'flying';
+      this.hud.show(true);
+      this.fade = 0;
+      this.input.clearKeys();
+    } else this.showMissionDebrief();
+  }
+
+  /** One frame of a cut scene. The simulation does not run: the drone is where it stands, or where the recording says it was. */
+  private drawScene(dt: number): void {
+    const s = this.scene!;
+    const f = s.scene.step(dt);
+    s.shot = f.shot;
+    const fs = this.fs;
+    const quad = this.quad;
+    if (s.run && f.replayTime !== null) {
+      const st = sampleState(s.run, f.replayTime, this.replaySample);
+      fs.pos.set(st.x, st.y, st.z);
+      fs.quat.set(st.qx, st.qy, st.qz, st.qw);
+      const omega = st.armed ? st.motor * quad.params.maxOmega : 0;
+      for (let i = 0; i < 4; i++) {
+        this.replayOmega[i] = omega;
+        this.replayProps[i] = (this.replayProps[i]! + omega * dt) % (Math.PI * 2);
+      }
+      fs.propAngle = this.replayProps;
+      fs.motorOmega = this.replayOmega;
+      fs.armed = st.armed;
+    } else {
+      fs.pos.copy(quad.pos);
+      fs.quat.copy(quad.quat);
+      // On the pad, in the last shot, the props are turning over: it is about to go.
+      const turning = s.kind === 'launch' && f.shot === s.scene.shots.length - 1;
+      for (let i = 0; i < 4; i++) {
+        this.replayOmega[i] = turning ? quad.params.maxOmega * 0.12 : 0;
+        this.replayProps[i] = (this.replayProps[i]! + this.replayOmega[i]! * dt) % (Math.PI * 2);
+      }
+      fs.propAngle = this.replayProps;
+      fs.motorOmega = this.replayOmega;
+      fs.armed = turning;
+    }
+    const c = this.cineCam;
+    c.pos.x = f.pos.x;
+    c.pos.y = f.pos.y;
+    c.pos.z = f.pos.z;
+    const look = f.look ?? fs.pos;
+    c.look.x = look.x;
+    c.look.y = look.y;
+    c.look.z = look.z;
+    if (f.look === null) {
+      // A camera standing still and following the drone zooms to keep it a fair size in the picture, as one at a race does.
+      const d = Math.hypot(fs.pos.x - c.pos.x, fs.pos.y - c.pos.y, fs.pos.z - c.pos.z);
+      const want = Math.max(7, Math.min(f.fov, (2 * Math.atan(0.85 / Math.max(0.5, d)) * 180) / Math.PI));
+      this.cineZoom = f.cut ? want : this.cineZoom + (want - this.cineZoom) * (1 - Math.exp(-dt * 5));
+      // (In tenths of a degree, so the lens is not remade for nothing.)
+      c.fov = Math.round(this.cineZoom * 10) / 10;
+    } else c.fov = f.fov;
+    fs.cine = c;
+    fs.time = this.clock;
+    fs.dt = dt;
+    fs.linkNoise = 0;
+    fs.fade = f.fade;
+    fs.course = this.mission ? this.mission.hud : null;
+    fs.wind = this.world.windConfig;
+    fs.ghost = null;
+    fs.shake = 0;
+    this.view.render(fs);
+    fs.cine = null;
+    this.cineUi.set(f);
+    if (f.done) this.endScene();
   }
 
   /** Take the last operation's objects out of the scene and put the pilot's own sky back. */
@@ -1605,6 +1713,8 @@ class Game {
     this.fps += (1 / dt - this.fps) * 0.06;
 
     const inp = this.input.poll(dt);
+    // The key or button that starts the motors, pressed during a scene, gets on with it instead.
+    if (this.state === 'scene' && (inp.armToggle || inp.reset)) this.scene?.scene.skip();
     this.handleKeys();
 
     if (this.state === 'flying') this.fly(dt, inp);
@@ -1615,6 +1725,7 @@ class Game {
       this.view.renderBench(dt, this.clock);
       this.workshopScreen.frame();
     } else if (this.state === 'replay' && this.replay) this.drawReplay(dt);
+    else if (this.state === 'scene' && this.scene) this.drawScene(dt);
     else if (this.flightActive) this.drawFlight(dt, inp);
     else this.drawAttract(dt);
   };
@@ -1639,6 +1750,10 @@ class Game {
         break;
       case 'plan':
         if (esc && this.missionDef) this.showMissionBriefing(this.missionDef);
+        break;
+      case 'scene':
+        // Any of the keys a pilot would try gets on with it. (Enter and the arm switch are seen to in the frame loop.)
+        if (esc || p || k.takeKey('Space')) this.scene?.scene.skip();
         break;
       case 'mdebrief':
         if (esc) this.showOperations();
@@ -1805,11 +1920,13 @@ class Game {
     // ----- campaign: the next drone, and the end of the operation
     if (mission && mission.awaitingRespawn) {
       if (this.lostAt < 0) this.lostAt = this.clock;
-      if (this.clock - this.lostAt > 1.8) {
+      // With scenes on, a lost drone is watched from outside for a moment before the next is put down.
+      if (this.clock - this.lostAt > (this.settings.scenes && this.lossKind !== 'strike' ? 3.2 : 1.8)) {
         const p = mission.respawnPose();
         this.placeQuad(p.x, p.y, p.z, p.heading, 0);
         mission.notifyRespawn();
         this.radio?.cue(mission.ops.dronesLeft <= 1 ? 'lastDrone' : 'fresh');
+        this.lossKind = null;
         this.fade = 0;
         this.feedLost = false;
         this.lostAt = -1;
@@ -1836,7 +1953,9 @@ class Game {
     }
     if (mission && this.finishAt >= 0 && this.clock >= this.finishAt) {
       quad.disarm();
-      this.showMissionDebrief();
+      // An operation that was finished: its best moments again, from outside, before the debrief.
+      const run = this.settings.scenes && mission.result?.completed ? this.recorder?.snapshot() : null;
+      if (!(run && this.playScene('ending', endingScene(run, mission.def, this.world), run))) this.showMissionDebrief();
       return;
     }
 
@@ -1989,6 +2108,7 @@ class Game {
           break;
         case 'droneLost':
           this.recorder?.note('lost', e.reason);
+          this.lossKind = e.reason;
           if (e.reason !== 'strike') this.radio?.cue(e.reason === 'crash' ? 'lostCrash' : e.reason === 'jammed' ? 'lostJammed' : e.reason === 'shotDown' ? 'lostShot' : 'lostBattery');
           this.lostAt = this.clock;
           // A drone that is destroyed or jammed sends no more picture.
@@ -2205,6 +2325,18 @@ class Game {
     fs.course = session ? session.hud : mission ? mission.hud : null;
     fs.wind = this.world.windConfig;
     fs.ghost = session && session.ghostPose(this.ghostPos, this.ghostQuat) ? this.ghost : null;
+    // A lost drone, with scenes on: a moment of what its own camera last sent, then it is seen from outside until the next is put down.
+    // (Not one that was flown into its target: nothing of a strike is shown again.)
+    if (mission && mission.awaitingRespawn && this.settings.scenes && this.lossKind && this.lossKind !== 'strike' && this.lostAt >= 0 && this.clock - this.lostAt > 0.6) {
+      const c = this.cineCam;
+      lostCamera(this.world, fs.pos, this.clock - this.lostAt, c.pos);
+      c.look.x = fs.pos.x;
+      c.look.y = fs.pos.y;
+      c.look.z = fs.pos.z;
+      c.fov = 40;
+      fs.cine = c;
+      fs.linkNoise = 0;
+    } else fs.cine = null;
     this.view.render(fs);
 
     if (!flying) return;
@@ -2422,7 +2554,7 @@ class Game {
     const l = id ? lessonById(id) : undefined;
     const m = id ? this.missions.find((q) => q.id === id) : undefined;
     if (l) this.startLesson(l);
-    else if (m) this.startMission(m);
+    else if (m) this.startMission(m, false);
     else this.startFree();
   }
 
@@ -2481,6 +2613,21 @@ class Game {
   get debugReplay(): unknown {
     const r = this.replay;
     return r ? { time: r.time, playing: r.playing, speed: r.speed, view: r.view, duration: runSeconds(r.run), x: this.replaySample.x, y: this.replaySample.y, z: this.replaySample.z } : null;
+  }
+
+  /** The cut scene being played, if any. */
+  get debugScene(): unknown {
+    const s = this.scene;
+    return s ? { kind: s.kind, shot: s.shot, shots: s.scene.shots.map((q) => ({ kind: q.kind, seconds: q.seconds, caption: q.caption ?? null, title: q.title?.title ?? null })), seconds: s.scene.seconds, done: s.scene.done } : null;
+  }
+
+  /** Play the ending scene of the flight so far, as if the operation had just been finished. Returns how many shots it has. */
+  debugEnding(): number {
+    const run = this.recorder?.snapshot();
+    if (!run || !this.mission) return 0;
+    const shots = endingScene(run, this.mission.def, this.world);
+    this.playScene('ending', shots, run);
+    return shots.length;
   }
 
   /** Open the plan screen of an operation. */

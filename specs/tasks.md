@@ -161,18 +161,18 @@ Plan and sources: `policy-training-plan.md`, which now begins with what was buil
 
 T-73 (a real aircraft) is step 6 of the same plan.
 
-## Milestone 14 — Operations that play like a full game (asked 2026-12-12; plan only)
+## Milestone 14 — Operations that play like a full game (asked 2026-12-12; first three steps built the same day)
 
-Plan: `missions-plan.md`. Nothing is built.
+Plan: `missions-plan.md`, which now begins with what was built.
 
 | | ID | Task | Serves | Done when |
 | --- | --- | --- | --- | --- |
-| [ ] | T-79 | Radio and a cast of four; briefings spoken over the map; title cards | plan 3.1 | Tests on the radio logic; a browser run of an operation with its lines |
-| [ ] | T-80 | The plan screen: launch point, route with its cost, turn-back point; plan against flown in the debrief; the plan saved with the recording | plan 3.2 | |
-| [ ] | T-81 | The director: launch scene from the route, ending scene from the recording, the lost drone seen from outside | plan 3.3 | Scenes looked at in screenshots; recordings unaffected |
-| [ ] | T-82 | Scripts: things that change mid-flight, on the eleven operations there are | plan 3.5 | Every scripted operation still flies again exactly |
+| [x] | T-79 | Radio and a cast of four; briefings spoken over the map | R-87 to R-89 | 20 tests; `tools/voices-test.cjs` passes. Not built: title cards outside the launch scene; a setting for "important only" (the guided first flight uses it, the pilot cannot choose it) |
+| [x] | T-80 | The plan screen: pad, route with its cost, height, the call home; a small map in flight; plan against flown in the debrief; the plan in the recording | R-90 to R-94 | 13 tests; `tools/plan-test.cjs` passes. Not built: threats shown as uncertain until scouted; choosing the order of things to mark |
+| [x] | T-81 | The director: launch scene from the route, ending scene from the recording, the lost drone seen from outside | R-95 to R-97 | 10 tests; `tools/scene-test.cjs` passes; screenshots looked at. The lost drone is watched live, not replayed. No hand-made scenes |
+| [ ] | T-82 | Scripts: things that change mid-flight, on the eleven operations there are | plan 3.5 | |
 | [ ] | T-83 | Things that move (patrol vehicle, supply truck, a second pilot's drone, birds), four new kinds of stage, three new operations | plan 3.4, 3.6 | |
-| [ ] | T-84 | Interceptor, moving delivery, hold, perch; three more operations; acts and a campaign map | plan 3.4, 3.6, 3.7 | |
+| [ ] | T-84 | Interceptor, moving delivery, hold, perch; three more operations; acts and a campaign map | plan 3.4, 3.6, 3.7 | Acts exist as a label on each operation and on the title card; there is no campaign map |
 | [ ] | T-85 | People on the ground; recorded voices | plan 3.8, 3.9 | **Needs the owner's decision**: the first changes a content limit |
 
 ## Log
@@ -236,3 +236,7 @@ Plan: `missions-plan.md`. Nothing is built.
 - 2026-12-12 — My replay tool first reported 8 mm of drift in half a second on the unchanged aircraft at every-tick tables, which could not be right. The inner loop's memory was being wiped at the start of each window (the aircraft's reset also reset the loop I was carrying along the recording). Fixed: under 0.1 mm at two seconds.
 - 2026-12-12 — Making the demo data found a fault in the re-fly check that is older than today (R-86, D-75): a fresh drone put down on a sample tick made a flight look "diverged". About one fresh drone in twenty. Such flights kept their fifty-a-second table but lost the full-rate one. Fixed, with a test.
 - 2026-12-12 — Not done, and said so in `python/README.md`: no policy trained, no pilots' flights through the tools (the export needs the owner's key), no real aircraft, no sensor model.
+- 2026-12-12 — Owner: "then the missions with a plan, cut scenes and characters". Built in that order as three commits: the radio and its cast (T-79), the plan screen (T-80), the scenes (T-81).
+- 2026-12-12 — The plan's tests found that one of the alternative pads I had offered (the tree line south of the village, for Courier) is in plain view of the sentry post at the silos. Replaced by the shed. The same check on the operations' own pads found two that were already so: Blackout and Inside Job launch 144 m from the crossroads post, inside its 150 m reach, with nothing between. Left as they were (R-92 exempts an operation's own pad); the plan screen now shows it in red from the first metre, and both operations offer another pad. **Worth the owner's eye**: it may be why those two are hard from the first second.
+- 2026-12-12 — Things only a browser showed, each fixed: the sentry warning said twice (by Kestrel and by the mission's own message); the radio strip on top of the stick boxes; "fresh drone on the pad" dropped behind two other lines; Enter taken as the arm key before a scene could be skipped; the drone a speck in every scene shot through the flight lens.
+- 2026-12-12 — My browser check of the scenes first failed for a reason that was the check's, not the game's: the software renderer here draws the wide aerial shots at a few frames a second, and the game's clock advances at most a tenth of a second per frame, so a thirteen-second scene takes over a minute. The check now follows the scene shot by shot. It also means nobody has seen these scenes at speed.

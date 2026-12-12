@@ -17,7 +17,7 @@ const fs = require('fs');
   page.on('pageerror', (e) => logs.push(`[pageerror] ${e.message}`));
   await page.addInitScript(() => {
     try {
-      localStorage.setItem('sticktime.settings.v1', JSON.stringify({ quality: 'low', autoQuality: false, opsAssist: 'acro', schema: 2 }));
+      localStorage.setItem('sticktime.settings.v1', JSON.stringify({ scenes: false, quality: 'low', autoQuality: false, opsAssist: 'acro', schema: 2 }));
       // Automated checks go past the pilot-name gate and send nothing.
       localStorage.setItem('sticktime.nogate', '1');
     } catch {}

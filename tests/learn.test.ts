@@ -280,6 +280,11 @@ describe('the task file', () => {
     expect(cps[0]!.pos[1]).toBeCloseTo(-first!.z, 9);
     expect(cps[0]!.pos[2]).toBeCloseTo(arena.world.heightAt(first!.x, first!.z) + first!.agl, 6);
     expect(j.goals.filter((g) => g.type === 'home')).toHaveLength(1);
+    // Every pad the operation may be launched from, its own first.
+    const courier = arena.mission('courier')!;
+    const cj = taskFile(flyOperation(arena.world, arena.scenery, courier, { id: '20000000-0000-4000-8000-000000000009', seconds: 30, leaveAt: 2, game: 'test' }), courier, arena)!.json as { pads: { name: string; pos: number[] }[]; spawn: { pos: number[] } };
+    expect(cj.pads.map((p) => p.name)).toEqual(['The field', 'The shed by the field']);
+    expect(cj.pads[0]!.pos).toEqual(cj.spawn.pos);
     // The launch pad, facing north.
     expect(j.spawn.pos[0]).toBeCloseTo(basic.launch.x, 9);
     expect(j.spawn.pos[1]).toBeCloseTo(-basic.launch.z, 9);

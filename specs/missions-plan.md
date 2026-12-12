@@ -1,6 +1,8 @@
 # Plan: operations that play like a full game
 
-Status: **plan only. Nothing here is built.**
+Status: **steps 1 to 3 are built (the radio and its cast, the plan screen,
+the scenes); steps 4 to 7 are plan.** Section 0 says what was built and where
+it departs from the plan below it.
 
 Asked by the owner on 2026-12-12: "make the missions more realistic with a
 plan, cut scene, npcs like a real game, plan this out and tell me how we can
@@ -11,6 +13,41 @@ with people talking to you, a choice to make before launch, camera work, a
 world that moves, and things that go differently from the briefing. It does
 not mean real tactics. The content limits in `requirements.md` stay as they
 are, with one change put to the owner in section 8.
+
+## 0. As built (2026-12-12)
+
+| Step | State |
+| --- | --- |
+| 1. Radio and characters | **Built.** Four call signs, about 70 general lines and each operation's own; briefings spoken, with the map ringing what a line is about; a strip in flight; the last word on the debrief |
+| 2. The plan screen | **Built.** Pad, route, height, a call home; what the route costs; a small map in flight; plan against flown; the plan in the recording |
+| 3. The director | **Built.** Launch scene, the lost drone from outside, ending scene over the recording |
+| 4. Scripts on the operations there are | Not started |
+| 5. Things that move; four new kinds of stage; three operations | Not started |
+| 6. Interceptor and the rest; acts and a campaign map | Not started. (Each operation has its act, shown on its title card) |
+| 7. People on the ground; recorded voices | Waiting on the owner |
+
+Where it departs from the plan below:
+
+- **The lost drone is watched, not replayed.** The plan said the last three
+  seconds again from outside. What is built is a camera on the wreck as it
+  falls, live, while the next drone is put down. Simpler, and nothing is
+  shown twice.
+- **No window in the corner during flight** (3.3). It belongs with step 4:
+  until something happens far away, there is nothing to show in it.
+- **The briefing does not advance by itself.** All the lines are there at
+  once; pointing at one rings the map.
+- **Nothing on the map is uncertain yet** (3.2). That needs operations to
+  remember what was scouted, which is step 6.
+- **The pilot cannot choose the order of things to mark.** The suggested route
+  takes them nearest first, and the pilot can redraw it.
+- **Six operations offer a second pad**, not all of them: the timed run, the
+  convoy and the first flight start where they start.
+- **One line on the debrief**, the last word, not one from each of the cast.
+- **A scene's lens is its own.** Not in the plan because it was not foreseen:
+  through the flight's wide lens the drone was a speck.
+
+Found on the way and left for the owner: Blackout and Inside Job launch
+inside a sentry post's view (see the log in `tasks.md`).
 
 ## 1. What an operation is today, and what it lacks
 

@@ -37,6 +37,8 @@ export interface Settings {
   freeStart: string;
   /** How much the flight controller helps in the campaign. */
   opsAssist: Assist;
+  /** Show the short scenes before and after an operation. */
+  scenes: boolean;
   /** Version of these settings, so a new default can be offered once to someone who already has saved settings. */
   schema: number;
 }
@@ -62,6 +64,7 @@ export const DEFAULT_SETTINGS: Settings = {
   freeBattery: true,
   freeStart: 'field',
   opsAssist: 'easy',
+  scenes: true,
   schema: 2,
 };
 

@@ -11,7 +11,7 @@ const { chromium } = require('playwright');
   page.on('pageerror', (e) => console.log(`[pageerror] ${e.message}`));
   await page.addInitScript((q) => {
     try {
-      localStorage.setItem('sticktime.settings.v1', JSON.stringify({ quality: q, autoQuality: false, opsAssist: 'acro', freeAssist: 'acro', showSticks: false, schema: 2 }));
+      localStorage.setItem('sticktime.settings.v1', JSON.stringify({ scenes: false, quality: q, autoQuality: false, opsAssist: 'acro', freeAssist: 'acro', showSticks: false, schema: 2 }));
       // Automated checks go past the pilot-name gate and send nothing.
       localStorage.setItem('sticktime.nogate', '1');
     } catch {}

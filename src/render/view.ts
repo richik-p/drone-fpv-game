@@ -76,6 +76,12 @@ export interface FrameState {
   ghost: { pos: THREE.Vector3; quat: THREE.Quaternion } | null;
   /** Camera shake 0..1 (a blast nearby). */
   shake: number;
+  /**
+   * A camera of its own, for a cut scene: where it stands and what it looks
+   * at. Set, it takes the place of the view mode for this frame and the drone
+   * is drawn whole, as from outside. Left out or null: the view mode as usual.
+   */
+  cine?: { pos: { x: number; y: number; z: number }; look: { x: number; y: number; z: number }; fov?: number } | null;
 }
 
 /** The bench has no weather. */
@@ -94,6 +100,8 @@ export class GameView {
   readonly scene = new THREE.Scene();
   readonly env: Environment;
   mode: ViewMode = 'fpv';
+  /** Field of view of the cut-scene lens in use (deg), or null while the lens is the view mode's own. */
+  private lensFov: number | null = null;
 
   private readonly terrain: Terrain;
   private readonly trees: Trees;
@@ -454,20 +462,27 @@ export class GameView {
     return Math.max(0.5, Math.min(window.devicePixelRatio || 1, q.maxPixelRatio, fit));
   }
 
-  private updateLens(): void {
+  /** The lens for the view mode, or, given a field of view (deg, vertical), a plain lens of that angle for a cut scene. */
+  private updateLens(cine: number | null = null): void {
     const aspect = this.width / this.height;
-    if (this.mode === 'fpv') {
+    // From one cut-scene angle to another (a camera zooming) nothing but the angle changes: the picture's buffers stay.
+    const zoomOnly = cine !== null && this.lensFov !== null;
+    this.lensFov = cine;
+    if (cine === null && this.mode === 'fpv') {
       this.lens = lensModel(this.settings.fov, this.settings.fisheye, aspect);
     } else {
-      const vfov = this.mode === 'chase' ? 66 : 36;
+      const vfov = cine ?? (this.mode === 'chase' ? 66 : 36);
       const fovH = (2 * Math.atan(Math.tan((vfov * Math.PI) / 360) * aspect) * 180) / Math.PI;
       this.lens = lensModel(fovH, 0, aspect);
     }
     this.camera.aspect = aspect;
-    this.camera.fov = this.lens.renderVFov;
+    // (The lens model will not go narrower than forty degrees across. A cut scene's long lens is plain, with
+    // nothing to remap, so the camera can simply be given the angle asked for.)
+    this.camera.fov = cine !== null ? Math.min(cine, this.lens.renderVFov) : this.lens.renderVFov;
     this.camera.updateProjectionMatrix();
     // The lens remap magnifies the middle of the image, so the scene is drawn a
     // little larger than the canvas to keep the middle sharp.
+    if (zoomOnly) return;
     const scale = Math.min(this.quality.supersample, Math.max(1, this.lens.centreMagnification));
     this.post.setSize(this.width, this.height, this.pixelRatio(), scale);
   }
@@ -477,7 +492,11 @@ export class GameView {
     this.quad.group.position.copy(f.pos);
     this.quad.group.quaternion.copy(f.quat);
     this.quad.update(f.propAngle, f.motorOmega, f.armed, f.time);
-    this.quad.setFirstPerson(this.mode === 'fpv');
+    const cine = f.cine ?? null;
+    // A cut scene has a lens of its own; when it ends, the flight's comes back.
+    const wantFov = cine ? (cine.fov ?? 46) : null;
+    if (wantFov !== this.lensFov) this.updateLens(wantFov);
+    this.quad.setFirstPerson(this.mode === 'fpv' && !cine);
     this.quad.setDamage(this.look.damage, this.look.seed);
     this.effects.setWreck(f.pos.x, f.pos.y, f.pos.z, this.look.smoking);
     this.wreckView += ((this.look.damage > 0 ? 1 : 0) - this.wreckView) * (1 - Math.exp(-f.dt * 2.2));
@@ -499,7 +518,12 @@ export class GameView {
     }
 
     const cam = this.camera;
-    if (this.mode === 'fpv') {
+    if (cine) {
+      cam.position.set(cine.pos.x, cine.pos.y, cine.pos.z);
+      cam.lookAt(tmpV.set(cine.look.x, cine.look.y, cine.look.z));
+      // The chase camera, when it comes back, starts from where the drone is then.
+      this.chaseReady = false;
+    } else if (this.mode === 'fpv') {
       this.quad.cameraMount.getWorldPosition(cam.position);
       tmpQ.setFromAxisAngle(X_AXIS, (this.settings.tilt * Math.PI) / 180);
       cam.quaternion.copy(f.quat).multiply(tmpQ);
@@ -581,7 +605,7 @@ export class GameView {
     this.course.update(f.course ?? NO_COURSE, f.time);
     this.ops.update(f.time);
 
-    const fpv = this.mode === 'fpv';
+    const fpv = this.mode === 'fpv' && !cine;
     // A camera that has gone under the surface of the lake sees lake.
     const under = water - cam.position.y;
     const murk = under > 0 && this.world.heightAt(cam.position.x, cam.position.z) < water ? Math.min(1, under / 0.12) : 0;

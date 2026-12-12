@@ -25,6 +25,7 @@ import { DEFAULT_CONTROLLER_CONFIG, FlightController, type ControllerConfig } fr
 import { AIR_DENSITY, GRAVITY, MOTOR_EFFICIENCY, type QuadParams } from '../sim/params';
 import { GE_CAP, GE_GAIN, ROTOR_HEIGHT } from '../sim/quad';
 import { applyRates, DEFAULT_RATES } from '../sim/rates';
+import { launchPoints } from '../game/plan';
 import { lessonById, Session } from '../training';
 import { COLUMNS, FULL_RATES, flightTable, type Arena } from './dataset';
 import { refly, runParams, spawnTicks } from './refly';
@@ -427,7 +428,9 @@ export function taskName(kind: string, task: string | null): string {
  * Where everything was for a flight's task, in ENU: the start, the points to
  * fly to, the solid things and the ground. Strike stages are named and nothing
  * more: none of their targets is written. `arena` must not be in use for
- * anything else meanwhile.
+ * anything else meanwhile. `def` should be the operation as it is defined, not
+ * as one pilot launched it: `spawn` and "home" are then its own pad, and `pads`
+ * lists the others a flight may have started from.
  */
 export function taskFile(run: Run, def: MissionDef | null, arena: Arena): TaskFile | null {
   const h = run.header;
@@ -517,6 +520,8 @@ export function taskFile(run: Run, def: MissionDef | null, arena: Arena): TaskFi
     .map((c) => ({ a: worldToEnu(c.ax, c.ay, c.az), b: worldToEnu(c.bx, c.by, c.bz), radius: c.r, soft: c.soft === true }));
 
   const [sx, sy, sz] = worldToEnu(spawn.x, ground(spawn.x, spawn.z), spawn.z);
+  // Every pad the operation may be launched from, its own first. Which one a flight used is in the index (`pad`).
+  const pads = def ? launchPoints(def).map((p) => ({ name: p.name, pos: worldToEnu(p.x, ground(p.x, p.z), p.z), yaw: headingToYaw(p.heading) })) : [];
   return {
     json: {
       format: TASK_FORMAT,
@@ -525,6 +530,7 @@ export function taskFile(run: Run, def: MissionDef | null, arena: Arena): TaskFi
       name: taskName(h.kind, h.task),
       note: 'Axes: x east, y north, z up, metres. A box is centred on `pos` with half sizes along its own x, y and z, turned by `yaw` about z. A soft capsule is foliage: the game slows a drone in it and breaks one that goes through fast; it is not solid there.',
       spawn: { pos: [sx, sy, sz], yaw: headingToYaw(spawn.heading) },
+      pads,
       stages,
       goals,
       boxes,
@@ -556,7 +562,7 @@ measurement of a real aircraft. Read "What this data is, and is not" in
 | | |
 | --- | --- |
 | \`flights/<id>.npy\` | one table per flight, ${LEARN_COLUMNS.length} columns of 32-bit floats (listed below, and in \`columns.json\`) |
-| \`index.csv\` | one row per flight: its table, its aircraft file, its task file, pilot, assist, input device, score |
+| \`index.csv\` | one row per flight: its table, its aircraft file, its task file, pilot, assist, input device, which pad it was launched from (\`pad\`, an index into the task file's \`pads\`) and whether the pilot had a plan, score |
 | \`episodes.csv\` | one row per stretch of unbroken flight: which rows, how long, how it ended |
 | \`aircraft/<code>.json\` | the aircraft each flight was flown on, as numbers another simulator can be set up with |
 | \`tasks/<name>.json\`, \`.terrain.npy\` | where the start, the markers and pads, the solid things and the ground were |

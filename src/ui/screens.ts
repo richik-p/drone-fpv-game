@@ -1265,6 +1265,10 @@ export function settingsScreen(settings: Settings, a: { changed(): void; close()
               settings.showSticks = v;
               ch();
             }),
+            checkField('Scenes before and after an operation', 'A look at the route before the launch, and the best moments again afterwards. Any key skips one.', settings.scenes, (v) => {
+              settings.scenes = v;
+              ch();
+            }),
           ),
         ),
       ),

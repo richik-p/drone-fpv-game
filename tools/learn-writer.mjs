@@ -49,7 +49,8 @@ export function learnWriter(out, mods, arena, rate) {
       }
       const task = learn.taskName(h.kind, h.task);
       if (!tasks.has(task)) {
-        const t = learn.taskFile(run, def, arena);
+        // The operation as it is defined: a flight may have been launched from another of its pads.
+        const t = learn.taskFile(run, h.kind === 'operation' ? arena.mission(h.task) : def, arena);
         if (t) {
           writeFileSync(join(dir, 'tasks', `${task}.json`), `${JSON.stringify(t.json)}\n`);
           writeFileSync(join(dir, 'tasks', `${task}.terrain.npy`), ds.npy(t.terrain));
@@ -74,6 +75,8 @@ export function learnWriter(out, mods, arena, rate) {
         mode: h.controller.mode ?? 'acro',
         height_hold: h.controller.altHold ? 1 : 0,
         input: h.input,
+        pad: h.plan ? h.plan.pad : 0,
+        planned: h.plan ? 1 : 0,
         wind_speed: h.wind.speed,
         completed: meta.completed ?? '',
         score: meta.score ?? '',
@@ -84,7 +87,7 @@ export function learnWriter(out, mods, arena, rate) {
       return true;
     },
     finish(when, build) {
-      writeFileSync(join(dir, 'index.csv'), csv(index, ['id', 'file', 'rows', 'rate', 'aircraft', 'task_file', 'pilot', 'attempt', 'kind', 'task', 'assist', 'mode', 'height_hold', 'input', 'wind_speed', 'completed', 'score', 'stars', 'medal', 'refly_error_m']));
+      writeFileSync(join(dir, 'index.csv'), csv(index, ['id', 'file', 'rows', 'rate', 'aircraft', 'task_file', 'pilot', 'attempt', 'kind', 'task', 'assist', 'mode', 'height_hold', 'input', 'pad', 'planned', 'wind_speed', 'completed', 'score', 'stars', 'medal', 'refly_error_m']));
       writeFileSync(join(dir, 'episodes.csv'), csv(episodes, ['id', 'episode', 'row_from', 'row_to', 'seconds', 'end']));
       writeFileSync(join(dir, 'columns.json'), `${JSON.stringify(learn.LEARN_COLUMNS, null, 2)}\n`);
       writeFileSync(join(dir, 'README.md'), learn.learnSheet(rate, index.length, when, build));

@@ -87,7 +87,7 @@ const HOST = 'https://izuovhkqdbjavbvhshzi.supabase.co';
 
   await page.addInitScript(() => {
     try {
-      if (!localStorage.getItem('sticktime.settings.v1')) localStorage.setItem('sticktime.settings.v1', JSON.stringify({ quality: 'low', autoQuality: false, schema: 2 }));
+      if (!localStorage.getItem('sticktime.settings.v1')) localStorage.setItem('sticktime.settings.v1', JSON.stringify({ scenes: false, quality: 'low', autoQuality: false, schema: 2 }));
     } catch {}
   });
   const open = async () => {

@@ -19,7 +19,7 @@ const zlib = require('zlib');
   });
   await page.addInitScript(() => {
     try {
-      localStorage.setItem('sticktime.settings.v1', JSON.stringify({ quality: 'low', autoQuality: false, schema: 2, opsAssist: 'easy', freeAssist: 'easy' }));
+      localStorage.setItem('sticktime.settings.v1', JSON.stringify({ scenes: false, quality: 'low', autoQuality: false, schema: 2, opsAssist: 'easy', freeAssist: 'easy' }));
       // Automated checks go past the pilot-name gate and send nothing.
       localStorage.setItem('sticktime.nogate', '1');
     } catch {}

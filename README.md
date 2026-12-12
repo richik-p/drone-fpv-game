@@ -154,6 +154,28 @@ so use it when you are practising for a real quad.
   through and inside buildings. Sentry posts shoot down a drone they can see
   for long enough, so buildings, trees and low flying matter; jammers eat the
   video link.
+- **A radio, and four people on it.** Ops gives the tasks, Bench looks after
+  the aircraft, Kestrel watches from the hill, Rook is the other pilot. They
+  are voices: nobody is shown. A briefing is those people talking, and
+  pointing at a line rings what it is about on the map. In flight a strip
+  says who is speaking: Kestrel calls a sentry that has seen you, Bench the
+  battery and the fresh drone, Ops each stage and the clock. Every operation
+  has its own lines. Words on screen and the click of a radio; no recorded
+  voices.
+- **A plan before the flight.** "Plan the flight" on a briefing opens the map.
+  Choose the launch pad where there is more than one, draw your route, set the
+  height and a battery level at which to be called home. The screen says what
+  the route costs on your build: distance, time, battery, how long a sentry
+  can see it, where the picture will be weak, whether it goes through a wall.
+  A suggested route is there from the start, so planning can be skipped. In
+  flight a small map shows the route; the debrief sets the route you planned
+  beside the track you flew.
+- **Scenes.** The first time you launch an operation: its title over the
+  valley, your route from above, then the drone on its pad. A lost drone is
+  seen from outside while the next is put down. After an operation you
+  finished, its best moments again from a camera beside them. Enter skips any
+  of it, a retry goes straight to the pad, and Settings turns them off. No
+  video: the scenes are made from the operation and from your own recording.
 - **The valley:** open fields, forest, a lake, a road, a ruined village whose
   buildings can be flown through, a road block, wrecked cars, trucks, buses
   and armour, power lines to avoid, craters and smoke.
@@ -224,7 +246,7 @@ Progress and settings are kept in the browser's local storage on your device.
 
 Checked here:
 
-- 490 automated tests (`npm test`), and 14 more in Python for the MuJoCo side (`npm run learn:check`): rate curves, step response, hover point,
+- 533 automated tests (`npm test`), and 14 more in Python for the MuJoCo side (`npm run learn:check`): rate curves, step response, hover point,
   top speed, battery endurance, prop wash, ground effect, wind, crash rules,
   frame-rate independence, stick directions, controller mapping, rates import,
   every scoring metric, gate logic, trick detection, progress, a scripted
@@ -298,6 +320,12 @@ Not checked:
   owner runs `supabase/leaderboard-builds.sql`.
 - **An export of real pilots' flights.** The export has been run against the
   real database by its owner, on test flights only.
+- **Nobody has read the radio lines in play.** Each is checked to fit the
+  strip and to be set off by the right thing; whether they are too many, too
+  few or simply annoying needs a person flying.
+- **How the scenes look on a real graphics card.** They were looked at in
+  screenshots from a software renderer running at a tenth of real time. Their
+  pacing has not been seen at speed.
 - **Nobody has played the campaign by hand.** Par times, star thresholds and
   the strength of sentries and jammers are first guesses. Most operations have
   not been completed end to end, though tests show each task is possible.
@@ -330,11 +358,11 @@ Not checked:
 | `specs/telemetry-plan.md` | Plan for usernames, stored flight data and a leaderboard, with the owner's decisions |
 | `specs/workshop-plan.md` | The workshop: what was built, the parts and their sources, the measured figures of every build, what it means for the lab's data |
 | `specs/policy-training-plan.md` | How the recorded flights can be used with a physics simulator to train drone control policies: what is built (the MuJoCo model, the learning export) and the steps that are not |
-| `specs/missions-plan.md` | Plan only: operations with a plan screen, cut scenes, radio characters, a valley that moves, and new kinds of stage |
+| `specs/missions-plan.md` | Operations that play like a full game: what is built (the radio and its cast, the plan screen, cut scenes) and the steps that are not (a valley that moves, new kinds of stage) |
 | `reports/` | Research report on FPV training simulator design |
 | `research_notes/` | The notes behind the report, with what could be verified |
 | `src/sim/` | Flight model: rates, controller (with height hold), motors, aerodynamics, battery, contacts, water and foliage; the map and its war-zone generator |
-| `src/game/` | Campaign: mission engine, the operations, the tutorial's coach, ranks, settings |
+| `src/game/` | Campaign: mission engine, the operations, the radio and its lines, the pilot's plan and what a route costs, cut scenes, the tutorial's coach, ranks, settings |
 | `src/training/` | Lessons, session logic, metrics, tricks, ghosts, progress |
 | `src/telemetry/` | Flight recording: the run format, the recorder, flying a run again from its controls; sending runs to the database; the export, with its tables for learning |
 | `python/` | The game's aircraft in MuJoCo, checked against the game; tools that fly recorded flights there; a Gymnasium environment. Its own README says how |
@@ -408,6 +436,18 @@ node tools/supplies-test.cjs shots
 ```
 
 ```bash
+node tools/voices-test.cjs shots
+```
+
+```bash
+node tools/plan-test.cjs shots
+```
+
+```bash
+node tools/scene-test.cjs shots
+```
+
+```bash
 node tools/crash-shot.cjs splash shots
 ```
 
@@ -416,6 +456,9 @@ Each writes screenshots to the folder you name and prints what it saw. Set
 `airframes-test.cjs` test-flies each of the five airframes.
 `rescue-test.cjs` puts a drone in the jammer of Blackout with and without a
 GPS.
+`voices-test.cjs` checks the radio and the spoken briefing, `plan-test.cjs`
+the plan screen through to the debrief, and `scene-test.cjs` the cut scenes
+(it is the only one that runs with scenes on, and it is slow).
 `workshop-shot.cjs` photographs every state of the workshop screen at three
 window sizes; `bench-shot.cjs` photographs the drone itself, built several
 ways. `crash-shot.cjs` takes a scenario: `water`, `splash`, `splash-fpv`, `tree`,

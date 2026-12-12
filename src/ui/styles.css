@@ -2105,3 +2105,106 @@ canvas.opmap.planned {
     grid-template-columns: 1fr;
   }
 }
+
+
+/* ----- cut scenes */
+.cine {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 3;
+}
+
+.cine-bar {
+  position: absolute;
+  left: 0;
+  right: 0;
+  height: 10.5%;
+  background: #000;
+}
+
+.cine-bar.top {
+  top: 0;
+}
+
+.cine-bar.bottom {
+  bottom: 0;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  padding-right: 3%;
+}
+
+.cine-skip {
+  color: rgba(255, 255, 255, 0.55);
+  font-family: var(--font-mono, ui-monospace, Menlo, Consolas, monospace);
+  font-size: 12px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.cine-skip kbd {
+  border: 1px solid rgba(255, 255, 255, 0.4);
+  border-radius: 3px;
+  padding: 1px 6px;
+}
+
+.cine-card {
+  position: absolute;
+  left: 7%;
+  bottom: 19%;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  color: #fff;
+  text-shadow: 0 2px 14px rgba(0, 0, 0, 0.85);
+}
+
+.cine-card.in {
+  animation: cine-in 0.7s ease-out;
+}
+
+@keyframes cine-in {
+  from {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+}
+
+.cine-over {
+  font-family: var(--font-mono, ui-monospace, Menlo, Consolas, monospace);
+  font-size: clamp(11px, 1.1vw, 14px);
+  letter-spacing: 0.22em;
+  text-transform: uppercase;
+  color: var(--signal);
+}
+
+.cine-title {
+  margin: 0;
+  font-size: clamp(34px, 5.4vw, 72px);
+  line-height: 1;
+  font-weight: 750;
+  letter-spacing: -0.01em;
+}
+
+.cine-caption {
+  position: absolute;
+  left: 50%;
+  bottom: 14%;
+  transform: translateX(-50%);
+  padding: 5px 14px;
+  border-radius: 3px;
+  background: rgba(8, 13, 18, 0.7);
+  color: #f1f5f8;
+  font-family: var(--font-mono, ui-monospace, Menlo, Consolas, monospace);
+  font-size: clamp(12px, 1.15vw, 15px);
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .cine-card.in {
+    animation: none;
+  }
+}

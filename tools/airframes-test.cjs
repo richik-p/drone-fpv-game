@@ -21,7 +21,7 @@ const ALL = ['freestyle5', 'whoop75', 'cine35', 'racer5', 'longrange7'];
   });
   await page.addInitScript(() => {
     try {
-      if (!localStorage.getItem('sticktime.settings.v1')) localStorage.setItem('sticktime.settings.v1', JSON.stringify({ quality: 'low', autoQuality: false, schema: 2, opsAssist: 'easy', freeAssist: 'easy', camera: 'chase' }));
+      if (!localStorage.getItem('sticktime.settings.v1')) localStorage.setItem('sticktime.settings.v1', JSON.stringify({ scenes: false, quality: 'low', autoQuality: false, schema: 2, opsAssist: 'easy', freeAssist: 'easy', camera: 'chase' }));
       // Automated checks go past the pilot-name gate and send nothing.
       localStorage.setItem('sticktime.nogate', '1');
     } catch {}
