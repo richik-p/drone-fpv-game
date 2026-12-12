@@ -329,6 +329,8 @@ Not checked:
 | `specs/tasks.md` | Task list with status and a log |
 | `specs/telemetry-plan.md` | Plan for usernames, stored flight data and a leaderboard, with the owner's decisions |
 | `specs/workshop-plan.md` | The workshop: what was built, the parts and their sources, the measured figures of every build, what it means for the lab's data |
+| `specs/policy-training-plan.md` | Plan only: how the recorded flights can be used with a physics simulator to train drone control policies, and what each step makes the data good for |
+| `specs/missions-plan.md` | Plan only: operations with a plan screen, cut scenes, radio characters, a valley that moves, and new kinds of stage |
 | `reports/` | Research report on FPV training simulator design |
 | `research_notes/` | The notes behind the report, with what could be verified |
 | `src/sim/` | Flight model: rates, controller (with height hold), motors, aerodynamics, battery, contacts, water and foliage; the map and its war-zone generator |
