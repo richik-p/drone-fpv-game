@@ -142,7 +142,7 @@ const HOST = 'https://izuovhkqdbjavbvhshzi.supabase.co';
 
   // ----- 1. The gate: nobody reaches the game without a pilot name.
   check((await state()) === 'gate' && (await page.locator('.screen.title').count()) === 0, 'a new visitor is met by the gate, not the title screen');
-  check(/recorded/.test(await page.locator('.screen.gate').innerText()), 'the gate says that flights are recorded before anything is typed');
+  check(!/recorded|research study/.test(await page.locator('.screen.gate').innerText()), 'the gate does not carry the recording notice');
   if (!LIVE) check(db.calls.length === 0, `nothing has been sent yet (${db.calls.length} requests)`);
   await page.screenshot({ path: `${out}/upload-1-gate.png` });
   const bad = await tryName('create', 'no');
@@ -166,6 +166,11 @@ const HOST = 'https://izuovhkqdbjavbvhshzi.supabase.co';
   await page.screenshot({ path: `${out}/upload-2-welcome.png` });
   await page.waitForTimeout(400);
   check(new RegExp(`PILOT ${name}`, 'i').test(await chip()), `title screen says: "${await chip()}"`);
+  await page.locator('.chips .chip').first().click();
+  await page.waitForTimeout(300);
+  check(/recorded under your pilot name/.test(await page.locator('.screen').innerText()), 'the pilot screen says that flights are recorded');
+  await page.keyboard.press('Escape');
+  await page.waitForSelector('.screen.title', { timeout: 30000 });
 
   // ----- 3. A free flight is sent when it is left.
   await hop(3300);

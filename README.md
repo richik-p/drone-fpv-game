@@ -204,8 +204,9 @@ so use it when you are practising for a real quad.
   Betaflight CLI to import them), throttle limit and throttle curve, camera
   tilt, field of view, lens curve, and an optional video-link delay.
 - **Pilot name and leaderboard:** the game opens on a gate that asks who is
-  flying, and says before anything is typed that every flight is recorded
-  under that name, sent to a research study, and that best scores are public.
+  flying. Every flight is recorded under that name and sent to a research
+  study, and best scores are public; the gate does not say so, the **Pilot**
+  screen behind it does.
   A new pilot takes a name nobody has (a name in use is refused, with both
   ways on: "I already have a name", or pick another). A returning pilot gives
   the name they have (a name nobody has is refused, not turned into a new

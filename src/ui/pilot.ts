@@ -3,7 +3,7 @@
  *
  * A pilot name is the whole account: no email, no password. Nobody flies
  * before giving one (the gate), and every flight under it is recorded and sent
- * to the study. The gate says so before anything is typed.
+ * to the study. The pilot screen, behind the gate, says so; the gate does not.
  */
 
 import { AIRFRAMES, type AirframeId } from '../sim/parts';
@@ -18,7 +18,7 @@ export interface PilotActions {
   back(): void;
 }
 
-/** What a visitor is told before anything of theirs is recorded. One wording, wherever it is shown. */
+/** What a named pilot is told about recording, on the pilot screen. Not shown on the gate, by the owner's decision. */
 const RECORDING_NOTICE =
   'Every flight is recorded under your pilot name (your controls and the path of the drone) and sent to a research study, and your best scores appear on a public leaderboard. Do not use your real name.';
 
@@ -145,8 +145,6 @@ export function pilotGate(a: GateActions): HTMLElement {
       'div',
       { class: 'card', style: 'width:min(600px,100%)' },
       h('header', null, h('span', { class: 'label' }, 'Before you fly'), h('h2', null, 'Who is flying?')),
-      // The one thing a visitor must be told before anything is recorded.
-      h('p', { class: 'note' }, RECORDING_NOTICE),
       tabs,
       hint,
       h('div', { class: 'pilot-row' }, input, go),

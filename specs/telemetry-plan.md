@@ -25,6 +25,10 @@ it. Only someone who has entered a username is recorded, and the box where it
 is entered says in one line that flights are then recorded for the study.
 Nobody is recorded silently.
 
+*Changed by the owner, 2026-12-31: the line was taken off the box where the name
+is entered. It is now only on the pilot screen, which a pilot reaches after
+entering a name, so a visitor is no longer told before recording starts.*
+
 **Raw recordings are private to the lab.** Browsers may add a recording; they
 may not read or list recordings. Only the leaderboard is public.
 
